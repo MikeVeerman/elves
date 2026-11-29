@@ -123,6 +123,13 @@ const STYLE = `
   .elf-alert .exclaim { animation: blink 1s steps(1) infinite; }
   @keyframes blink { 50% { visibility: hidden; } }
 
+  /* Just woken: the elf rattles for a second, and its grumpy face gives way to its working one. */
+  .elf-grumpy { animation: rattle .12s steps(1) 8; }
+  @keyframes rattle { 0% { transform: translate(-1px, 0); } 50% { transform: translate(1px, 0); } }
+  .woken { position: relative; display: inline-block; }
+  .woken .grumpy { position: absolute; left: 0; top: 0; animation: settle 4s steps(1) forwards; }
+  @keyframes settle { to { visibility: hidden; } }
+
   dialog { max-width: 34rem; width: calc(100% - 2rem); padding: 1.5rem; background: var(--card); color: var(--ink);
     border: 3px solid var(--ink); box-shadow: 6px 6px 0 var(--ink); }
   dialog::backdrop { background: rgba(15, 31, 23, .75); }
@@ -133,6 +140,7 @@ const STYLE = `
   @media (prefers-reduced-motion: reduce) {
     .elf * { animation: none !important; }
     .elf-working .frame-down { visibility: hidden; }
+    .elf-grumpy { animation: none !important; }
   }
 
   @media (max-width: 40rem) {

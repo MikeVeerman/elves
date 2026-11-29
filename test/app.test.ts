@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { Store } from "../src/store.ts";
-import { Supervisor } from "../src/supervisor.ts";
+import { Supervisor, NO_TASK_MARKER } from "../src/supervisor.ts";
 import { createApp } from "../src/app.ts";
 import { LiveRuns } from "../src/live.ts";
 import type { ModelLists } from "../src/models.ts";
@@ -308,6 +308,46 @@ describe("web app", () => {
       expect(supervisor.status(id).state).toBe("stopping");
     });
 
+    it("won't wake an elf that isn't sleeping", async () => {
+      const res = await req(`/factories/${id}/wake`, { method: "POST" });
+
+      expect(res.status).toBe(409);
+    });
+
+    it("wakes a napping elf, and shows it grumpy when it does", async () => {
+      // A supervisor whose runs finish, so the elf gets as far as its nap.
+      const napping = new Supervisor({
+        store,
+        live,
+        runAgent: async () => ({ exitCode: 0, output: NO_TASK_MARKER, finalText: NO_TASK_MARKER }),
+        sleep: (_ms, signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve())),
+      });
+      const napApp = createApp({ store, supervisor: napping, live, models, auth: AUTH });
+      const napReq = (path: string, init: RequestInit = {}) =>
+        napApp.request(path, {
+          ...init,
+          headers: { Cookie: cookie, "Sec-Fetch-Site": "same-origin", ...init.headers },
+        });
+
+      napping.start(id);
+      await vi.waitFor(() => expect(napping.status(id).state).toBe("sleeping"));
+
+      const html = await (await napReq(`/factories/${id}`)).text();
+      expect(html).toContain(`action="/factories/${id}/wake"`);
+      expect(html).toContain("Wake up");
+
+      const runs = store.listRuns(id).length;
+      const res = await napReq(`/factories/${id}/wake`, { method: "POST" });
+
+      expect(res.status).toBe(303);
+      expect(res.headers.get("location")).toBe(`/factories/${id}?woken=1`);
+      await vi.waitFor(() => expect(store.listRuns(id).length).toBe(runs + 1));
+
+      const woken = await (await napReq(`/factories/${id}?woken=1`)).text();
+      expect(woken).toContain('class="woken"');
+      expect(woken).toContain("elf-grumpy");
+    });
+
     it("won't fire an elf that is still working, so its agent can't outlive it", async () => {
       supervisor.start(id);
 
@@ -331,6 +371,7 @@ describe("web app", () => {
       const working = await (await req(`/factories/${id}`)).text();
       expect(working).toContain(`action="/factories/${id}/stop"`);
       expect(working).not.toContain("Force stop");
+      expect(working).not.toContain("Wake up");
 
       supervisor.stop(id);
       const stopping = await (await req(`/factories/${id}`)).text();
