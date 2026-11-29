@@ -2,7 +2,7 @@ import { raw } from "hono/html";
 import type { Status } from "./supervisor.ts";
 import type { ElfKind } from "./store.ts";
 
-export type Mood = "working" | "sleeping" | "off" | "alert";
+export type Mood = "working" | "sleeping" | "off" | "alert" | "grumpy";
 
 const PALETTE: Record<string, string> = {
   B: "#ffd34d", // bell
@@ -24,6 +24,8 @@ const PALETTE: Record<string, string> = {
   X: "#e53935", // exclamation mark
   J: "#3f6fd1", // timed elf's hat
   j: "#274a91", // timed elf's hat brim
+  N: "#a35b26", // eyebrow (warm, so it doesn't merge into the dark green hat brim)
+  F: "#a4463c", // scowl
 };
 
 /** The elf, 18 x 16 pixels. "." is transparent. The right side leaves room for the hammer and anvil. */
@@ -48,6 +50,14 @@ export const SPRITE = [
 
 const ANVIL = ["..............AAAA", "...............AA.", "..............AAAA"];
 
+// Furrowed brows slanting towards the middle, over a mouth that is not pleased: [x, y, color].
+// Drawn on top of the sprite, so the brows sit over the forehead and the scowl over the smile.
+const GRUMPY_FACE: [number, number, string][] = [
+  [4, 6, "N"], [5, 6, "N"], [6, 7, "N"],
+  [11, 6, "N"], [10, 6, "N"], [9, 7, "N"],
+  [6, 8, "F"], [7, 8, "F"], [8, 8, "F"], [9, 8, "F"],
+];
+
 // Hammer raised above the right hand, and hammer down on the anvil: [x, y, color].
 const HAMMER_UP: [number, number, string][] = [
   [13, 11, "T"], [14, 10, "T"], [14, 9, "T"], [14, 8, "T"], [14, 7, "T"], [13, 6, "I"], [14, 6, "I"], [15, 6, "I"],
@@ -69,6 +79,7 @@ const LABELS: Record<Mood, string> = {
   sleeping: "Sleeping elf",
   off: "Elf off duty",
   alert: "Elf with a warning",
+  grumpy: "Grumpy elf",
 };
 
 export function moodFor(status: Status): Mood {
@@ -84,6 +95,9 @@ export function elf(mood: Mood, size = 48, kind: ElfKind = "loop") {
   if (kind === "timed") sprite = sprite.map((row) => row.replaceAll("H", "J").replaceAll("h", "j"));
   const parts = [pixels(sprite)];
 
+  if (mood === "grumpy") {
+    parts.push(`<g class="scowl">${points(GRUMPY_FACE)}</g>`);
+  }
   if (mood === "working") {
     parts.push(pixels(ANVIL, 13));
     parts.push(`<g class="frame-up">${points(HAMMER_UP)}</g>`, `<g class="frame-down">${points(HAMMER_DOWN)}</g>`);

@@ -62,9 +62,12 @@ server's time zone.
 - **Run history**: every run is saved with its status, exit code and full output.
 - **Max run time**: a run that takes too long is stopped, along with every command it started.
 - **Stop or Force stop**: Stop lets the current run finish; Force stop ends it right away.
+- **Wake up**: rattle a napping elf into one run now, instead of waiting for its nap or its next
+  scheduled time to end.
 - **Login** with a username and password, safe to share over a tailnet.
 - **Survives restarts**: elves that were working start again when the server comes back up.
-- **Pixel-art elves** that hammer while working, snooze while napping, and go grey when stopped.
+- **Pixel-art elves** that hammer while working, snooze while napping, go grey when stopped, and
+  frown when you wake one up.
   Loop elves wear green hats, timed elves blue ones.
 
 ## Settings per elf
@@ -147,6 +150,10 @@ Tailscale encrypts the traffic between your devices).
   off shows as `interrupted`.
 - **Changing a timed elf's schedule** takes effect right away, even while it's waiting.
 - **Starting a timed elf** doesn't run it straight away; it waits for the next time on its schedule.
+- **Wake up** ends the wait and starts one run now. Nothing else changes: a timed elf still runs at
+  its next scheduled time, which makes it the way to try a timed elf out. Note that the run is a
+  real one — the agent does its work for real, with every permission. And if that run is still going
+  when the scheduled time arrives, that time is skipped, as always.
 - **Model lists** are read once at startup. Restart the server to pick up new models.
 
 ## Development

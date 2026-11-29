@@ -47,6 +47,8 @@ type LoopState = { phase: "working"; abort: AbortController } | { phase: "sleepi
  */
 export class Supervisor {
   private loops = new Map<number, LoopState>();
+  /** Elves woken early. The flag is used up by the run it starts. */
+  private kicks = new Set<number>();
   private options: Options;
 
   constructor(options: Options) {
@@ -68,8 +70,22 @@ export class Supervisor {
 
   stop(factoryId: number): void {
     this.options.store.setEnabled(factoryId, false);
+    this.kicks.delete(factoryId);
     const state = this.loops.get(factoryId);
     if (state?.phase === "sleeping") state.wake.abort();
+  }
+
+  /**
+   * Rattle the elf: end its nap and start a run now. A loop elf goes back to the backlog; a timed
+   * elf runs once and then waits for its next scheduled time as if nothing had happened, which is
+   * how you try a timed elf out without waiting for the morning. Only a sleeping elf can be woken.
+   */
+  kick(factoryId: number): boolean {
+    const state = this.loops.get(factoryId);
+    if (!state || state.phase !== "sleeping" || !this.isEnabled(factoryId)) return false;
+    this.kicks.add(factoryId);
+    state.wake.abort();
+    return true;
   }
 
   /** Stop now: kills the agent of the current run instead of letting it finish. */
@@ -100,7 +116,10 @@ export class Supervisor {
 
       if (factory.kind === "timed") {
         const due = nextRuns(factory.schedule, 1, new Date(this.now()))[0];
+        // The time came, or the elf was woken: either way it works now. Other aborts (a stop, a new
+        // schedule) just recalculate the wait below.
         if (await this.sleepUntil(factoryId, due)) await this.work(factoryId);
+        else if (this.kicks.has(factoryId) && this.isEnabled(factoryId)) await this.work(factoryId);
         continue;
       }
 
@@ -117,6 +136,7 @@ export class Supervisor {
   }
 
   private work(factoryId: number): Promise<RunResult["status"]> {
+    this.kicks.delete(factoryId);
     const abort = new AbortController();
     this.loops.set(factoryId, { phase: "working", abort });
     return this.runOnce(factoryId, abort.signal);

@@ -134,6 +134,27 @@ describe("Supervisor", () => {
     await vi.waitFor(() => expect(piCalls).toHaveLength(2));
   });
 
+  it("wakes a napping elf and puts it straight back on the backlog", async () => {
+    supervisor.start(factoryId);
+    await vi.waitFor(() => expect(sleeps).toHaveLength(1));
+    expect(piCalls).toHaveLength(1);
+
+    expect(supervisor.kick(factoryId)).toBe(true);
+
+    await vi.waitFor(() => expect(piCalls).toHaveLength(2));
+  });
+
+  it("won't wake an elf that has no nap to end", async () => {
+    expect(supervisor.kick(factoryId)).toBe(false); // stopped
+
+    supervisor.start(factoryId);
+    await vi.waitFor(() => expect(sleeps).toHaveLength(1));
+    supervisor.stop(factoryId);
+    await vi.waitFor(() => expect(supervisor.status(factoryId)).toEqual({ state: "stopped" }));
+
+    expect(supervisor.kick(factoryId)).toBe(false); // on its way out
+  });
+
   it("sleeps after a failed run", async () => {
     piResults.push({ exitCode: 1, output: "crash", finalText: "" });
     supervisor.start(factoryId);
@@ -339,6 +360,36 @@ describe("Supervisor", () => {
       expect(piCalls[0].prompt).toBe("Write the daily report.");
       expect(store.listRuns(timedId)[0]).toMatchObject({ status: "done" });
       expect(supervisor.status(timedId)).toEqual({ state: "sleeping", until: new Date(2026, 10, 28, 13, 0) });
+    });
+
+    it("runs a woken elf now, and still at its next scheduled time", async () => {
+      supervisor.start(timedId);
+      await vi.waitFor(() => expect(sleeps).toHaveLength(1));
+
+      expect(supervisor.kick(timedId)).toBe(true);
+
+      await vi.waitFor(() => expect(sleeps).toHaveLength(2));
+      expect(piCalls).toHaveLength(1);
+      expect(store.listRuns(timedId)[0]).toMatchObject({ status: "done" });
+      // The wait was cut short, but today's 13:00 is still when it runs next.
+      expect(supervisor.status(timedId)).toEqual({ state: "sleeping", until: new Date(2026, 10, 27, 13, 0) });
+      expect(sleeps[1].ms).toBe(60 * 60_000);
+
+      clock = new Date(2026, 10, 27, 13, 0).getTime();
+      sleeps[1].done();
+
+      await vi.waitFor(() => expect(piCalls).toHaveLength(2));
+    });
+
+    it("doesn't run a woken elf that was stopped before it woke", async () => {
+      supervisor.start(timedId);
+      await vi.waitFor(() => expect(sleeps).toHaveLength(1));
+
+      supervisor.kick(timedId);
+      supervisor.stop(timedId);
+
+      await vi.waitFor(() => expect(supervisor.status(timedId)).toEqual({ state: "stopped" }));
+      expect(piCalls).toHaveLength(0);
     });
 
     it("waits in chunks of at most a day, and doesn't run before the time", async () => {

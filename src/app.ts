@@ -6,7 +6,7 @@ import type { Store, Run } from "./store.ts";
 import type { Supervisor, Status } from "./supervisor.ts";
 import type { LiveRuns } from "./live.ts";
 import type { ModelLists } from "./models.ts";
-import { elf, moodFor } from "./elves.ts";
+import { elf, moodFor, type Mood } from "./elves.ts";
 import { expandHome } from "./runner.ts";
 import { credentialsMatch, endSession, requireLogin, startSession, type AuthConfig } from "./auth.ts";
 import { page, type Html } from "./layout.ts";
@@ -20,7 +20,7 @@ import {
   formatWhen,
 } from "./form.ts";
 import { describeCron } from "./schedule.ts";
-import type { Factory } from "./store.ts";
+import type { Factory, ElfKind } from "./store.ts";
 
 type Deps = { store: Store; supervisor: Supervisor; live: LiveRuns; models: ModelLists; auth: AuthConfig };
 
@@ -114,6 +114,8 @@ export function createApp({ store, supervisor, live, models, auth }: Deps) {
     if (!factory) return c.notFound();
     const status = supervisor.status(factory.id);
     const running = status.state !== "stopped";
+    // Set when this page is the landing page of a "wake up", to show the elf cross for a moment.
+    const woken = c.req.query("woken") === "1";
     const runs = store.listRuns(factory.id);
     const runCount = store.countRuns(factory.id);
     const neighbours = store
@@ -126,7 +128,7 @@ export function createApp({ store, supervisor, live, models, auth }: Deps) {
         html`
           <p><a href="/">&larr; All elves</a></p>
           <div class="hero">
-            ${elf(moodFor(status), 96, factory.kind)}
+            ${heroElf(moodFor(status), factory.kind, woken)}
             <div>
               <h1>${factory.name}</h1>
               <p class="kind-line">${factory.kind === "timed" ? "Timed" : "Loop"}${factory.kind === "timed"
@@ -135,6 +137,7 @@ export function createApp({ store, supervisor, live, models, auth }: Deps) {
               <div class="status-line">
                 ${statusPill(status, factory)}
                 ${controlButton(factory.id, status)}
+                ${status.state === "sleeping" ? wakeButton(factory.id) : ""}
               </div>
             </div>
           </div>
@@ -186,6 +189,14 @@ export function createApp({ store, supervisor, live, models, auth }: Deps) {
     const id = idParam(c);
     supervisor.forceStop(id);
     return c.redirect(`/factories/${id}`, 303);
+  });
+
+  app.post("/factories/:id/wake", (c) => {
+    const id = idParam(c);
+    if (!store.getFactory(id)) return c.notFound();
+    // Waking is for a nap, not for an elf that is working or has been stopped.
+    if (!supervisor.kick(id)) return c.text("This elf is not sleeping.", 409);
+    return c.redirect(`/factories/${id}?woken=1`, 303);
   });
 
   app.post("/factories/:id/delete", (c) => {
@@ -296,6 +307,26 @@ function controlButton(id: number, status: Status): Html {
 
 function runsLabel(factory: Factory): string {
   return factory.kind === "timed" ? describeCron(factory.schedule) : "Loop";
+}
+
+/**
+ * Rattle a napping elf into one run now. It doesn't change anything else: a loop elf goes back to
+ * its backlog, a timed elf still runs at its next scheduled time.
+ */
+function wakeButton(id: number): Html {
+  return html`<form method="post" action="/factories/${id}/wake"
+    ><button title="Start a run now. The nap ends; the schedule is unchanged.">Wake up</button></form
+  >`;
+}
+
+/** The elf at the top of the page. Freshly woken, it shows its back-of-the-ears face for a moment. */
+function heroElf(mood: Mood, kind: ElfKind, woken: boolean): Html {
+  const face = elf(mood, 96, kind);
+  if (!woken) return face;
+  return html`<span class="woken">
+    <span class="grumpy">${elf("grumpy", 96, kind)}</span>
+    <span class="face">${face}</span>
+  </span>`;
 }
 
 function statusPill(status: Status, factory: Factory): Html {

@@ -38,6 +38,22 @@ describe("elf", () => {
     expect(out).toContain(">z</text>");
   });
 
+  it("frowns when it has been woken", async () => {
+    const out = await svg("grumpy");
+
+    expect(out).toContain('class="elf elf-grumpy"');
+    expect(out).toContain('aria-label="Grumpy elf"');
+    expect(out).toContain('class="scowl"');
+    expect(out).toContain("#a4463c"); // the scowl
+  });
+
+  it("keeps a timed elf's blue hat when grumpy", async () => {
+    const out = String(await elf("grumpy", 48, "timed"));
+
+    expect(out).toContain("elf-timed");
+    expect(out).toContain("#3f6fd1");
+  });
+
   it("raises the alarm, with an exclamation mark", async () => {
     const out = await svg("alert");
 
