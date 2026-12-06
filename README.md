@@ -124,19 +124,18 @@ Tailscale encrypts the traffic between your devices).
 
 ## ⚠️ Safety
 
-- **Claude Code and pi run in an [srt](https://github.com/anthropic-experimental/sandbox-runtime)
+- **Claude Code, pi and opencode run in an [srt](https://github.com/anthropic-experimental/sandbox-runtime)
   sandbox.** They can write only to the elf's working directory, their own settings folder and the
   temp folder. Network access is limited to the hosts they need: Anthropic's API for Claude, and the
-  hosts from pi's `models.json` for pi. Sandboxing uses bubblewrap on Linux and `sandbox-exec` on
-  macOS. Apple has deprecated `sandbox-exec`, so it may stop working in a future macOS release.
+  hosts in pi's `models.json` and opencode's config for pi and opencode. Sandboxing uses bubblewrap on
+  Linux and `sandbox-exec` on macOS. Apple has deprecated `sandbox-exec`, so it may stop working in a
+  future macOS release.
 - **Codex runs in its own sandbox.** It can write only to the elf's working directory, but its
   network is open: it can reach any website. Codex's sandbox is not the srt sandbox, because Codex
-  can't reach the internet through srt's proxy.
-- **opencode runs with full access and is never asked for permission.** It allows everything by
-  default. Claude also gets `--dangerously-skip-permissions`, because nobody is there to answer its
-  prompts inside the sandbox. Nobody is around to approve anything, so an elf would get stuck otherwise. Only point
-  elves at directories and backlogs you trust: whoever can write to the backlog can tell the agent
-  what to do.
+  can't reach the internet through srt's proxy (see [#9](https://github.com/MikeVeerman/elves/issues/9)).
+- **Nobody is asked for permission.** Claude also gets `--dangerously-skip-permissions`, because
+  nobody is there to answer its prompts inside the sandbox. Only point elves at directories and
+  backlogs you trust: whoever can write to the backlog can tell the agent what to do.
 - **Anyone who can log in can make agents do anything.** Pick a strong password, and don't expose
   Elves to the open internet.
 - **Other websites can't use your session.** The session cookie is signed and `SameSite=Lax`, so the

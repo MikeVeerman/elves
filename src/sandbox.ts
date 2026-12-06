@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import type { AgentName } from "./agents.ts";
 
-/** Agents that run inside the srt sandbox. Codex uses its own sandbox, and opencode runs with full access. */
-export const SANDBOXED_AGENTS = ["claude", "pi"] as const;
+/** Agents that run inside the srt sandbox. Codex uses its own sandbox. */
+export const SANDBOXED_AGENTS = ["claude", "pi", "opencode"] as const;
 export type SandboxedAgent = (typeof SANDBOXED_AGENTS)[number];
 
 export function isSandboxed(agent: AgentName): agent is SandboxedAgent {
@@ -18,23 +18,29 @@ export type SandboxSettings = {
   filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
 };
 
-/** The hosts pi's model providers use, read from ~/.pi/agent/models.json. Nothing if the file is missing. */
-export function piHosts(home: string): string[] {
-  let models: unknown;
-  try {
-    models = JSON.parse(readFileSync(join(home, ".pi", "agent", "models.json"), "utf8"));
-  } catch {
-    return [];
-  }
+/**
+ * The hosts that the `baseUrl` / `baseURL` settings in these config files point to. Missing files are skipped.
+ * A file that can't be read as JSON is an error, so the run fails instead of silently getting no hosts.
+ */
+export function configHosts(files: string[]): string[] {
   const hosts = new Set<string>();
   const walk = (node: unknown): void => {
     if (!node || typeof node !== "object") return;
     for (const [key, value] of Object.entries(node)) {
-      if (key === "baseUrl" && typeof value === "string") hosts.add(new URL(value).hostname);
+      if (/^base_?url$/i.test(key) && typeof value === "string") hosts.add(new URL(value).hostname);
       else walk(value);
     }
   };
-  walk(models);
+  for (const file of files) {
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    walk(JSON.parse(text));
+  }
   return [...hosts];
 }
 
@@ -45,8 +51,12 @@ const AGENT_SANDBOX: Record<SandboxedAgent, { hosts: (home: string) => string[];
     configPaths: (home) => [`${home}/.claude`, `${home}/.claude.json`, `${home}/.cache`, `${home}/.local/state`],
   },
   pi: {
-    hosts: piHosts,
+    hosts: (home) => configHosts([join(home, ".pi", "agent", "models.json")]),
     configPaths: (home) => [`${home}/.pi`, `${home}/.cache`],
+  },
+  opencode: {
+    hosts: (home) => configHosts([join(home, ".config", "opencode", "opencode.json"), join(home, ".config", "opencode", "opencode.jsonc")]),
+    configPaths: (home) => [`${home}/.config/opencode`, `${home}/.local/share/opencode`, `${home}/.local/state`, `${home}/.cache`],
   },
 };
 

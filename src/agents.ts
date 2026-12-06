@@ -17,7 +17,7 @@ export type AgentRequest = {
 };
 export type RunAgent = (request: AgentRequest) => Promise<RunResult>;
 
-/** Claude Code and pi run inside the srt sandbox. Codex and opencode don't use srt. */
+/** Claude Code, pi and opencode run inside the srt sandbox. Codex uses its own sandbox. */
 export const runAgent: RunAgent = async ({ agent, model, prompt, ...rest }) => {
   const command = agentCommand(agent, prompt, model);
   const log = createLog(agent);
@@ -34,7 +34,7 @@ export const runAgent: RunAgent = async ({ agent, model, prompt, ...rest }) => {
 /**
  * The command line that runs an agent once, without a human in the loop.
  * Agents get no permission prompts: nobody is there to answer one, so a factory would stall otherwise.
- * Claude and pi run inside the srt sandbox (see sandbox.ts). Codex uses its own sandbox. opencode runs with full access.
+ * Claude, pi and opencode run inside the srt sandbox (see sandbox.ts). Codex uses its own sandbox.
  * The prompt always comes after "--", so a prompt starting with "-" isn't read as an option.
  */
 export function agentCommand(agent: AgentName, prompt: string, model: string): { bin: string; args: string[] } {
