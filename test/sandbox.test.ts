@@ -3,31 +3,30 @@ import { mkdtempSync, mkdirSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
-import { SANDBOXED_AGENTS, isSandboxed, piHosts, sandboxSettings, sandboxCommand, writeSandboxSettings } from "../src/sandbox.ts";
+import { SANDBOXED_AGENTS, isSandboxed, configHosts, sandboxSettings, sandboxCommand, writeSandboxSettings } from "../src/sandbox.ts";
 
 describe("SANDBOXED_AGENTS", () => {
-  it("covers claude and pi for now", () => {
-    expect(SANDBOXED_AGENTS).toEqual(["claude", "pi"]);
+  it("covers claude, pi and opencode", () => {
+    expect(SANDBOXED_AGENTS).toEqual(["claude", "pi", "opencode"]);
   });
 
-  it("leaves codex and opencode out", () => {
+  it("leaves codex out, because it has its own sandbox", () => {
     expect(isSandboxed("codex")).toBe(false);
-    expect(isSandboxed("opencode")).toBe(false);
     expect(isSandboxed("pi")).toBe(true);
   });
 });
 
-describe("piHosts", () => {
-  let home: string;
+describe("configHosts", () => {
+  let dir: string;
 
   beforeEach(() => {
-    home = realpathSync(mkdtempSync(join(tmpdir(), "home-")));
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "config-")));
   });
 
-  it("returns the host of every provider baseUrl in pi's models.json", () => {
-    mkdirSync(join(home, ".pi", "agent"), { recursive: true });
+  it("returns the host of every baseUrl in pi's models.json", () => {
+    const file = join(dir, "models.json");
     writeFileSync(
-      join(home, ".pi", "agent", "models.json"),
+      file,
       JSON.stringify({
         providers: {
           "framework-ai": { baseUrl: "http://100.120.131.76:8080/v1" },
@@ -36,11 +35,25 @@ describe("piHosts", () => {
       }),
     );
 
-    expect(piHosts(home)).toEqual(["100.120.131.76", "abc-8080.proxy.runpod.net"]);
+    expect(configHosts([file])).toEqual(["100.120.131.76", "abc-8080.proxy.runpod.net"]);
   });
 
-  it("returns no hosts when pi has no models.json", () => {
-    expect(piHosts(home)).toEqual([]);
+  it("reads opencode's baseURL key too", () => {
+    const file = join(dir, "opencode.json");
+    writeFileSync(file, JSON.stringify({ provider: { "llama-swap": { options: { baseURL: "http://100.120.131.76:8080/v1" } } } }));
+
+    expect(configHosts([file])).toEqual(["100.120.131.76"]);
+  });
+
+  it("skips config files that don't exist", () => {
+    expect(configHosts([join(dir, "missing.json")])).toEqual([]);
+  });
+
+  it("lets an unreadable config file fail, instead of silently allowing no hosts", () => {
+    const file = join(dir, "opencode.jsonc");
+    writeFileSync(file, "// comment\n{}");
+
+    expect(() => configHosts([file])).toThrow();
   });
 });
 
@@ -68,6 +81,21 @@ describe("sandboxSettings", () => {
 
     expect(settings.network.allowedDomains).toEqual(["api.example.com"]);
     expect(settings.filesystem.allowWrite).toEqual(expect.arrayContaining([".", `${home}/.pi`]));
+  });
+
+  it("lets opencode reach the hosts in its config and write its config and data", () => {
+    mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+    writeFileSync(
+      join(home, ".config", "opencode", "opencode.json"),
+      JSON.stringify({ provider: { "llama-swap": { options: { baseURL: "http://100.120.131.76:8080/v1" } } } }),
+    );
+
+    const settings = sandboxSettings({ agent: "opencode", home });
+
+    expect(settings.network.allowedDomains).toEqual(["100.120.131.76"]);
+    expect(settings.filesystem.allowWrite).toEqual(
+      expect.arrayContaining([".", `${home}/.config/opencode`, `${home}/.local/share/opencode`, `${home}/.local/state`]),
+    );
   });
 
   it("denies all network except the hosts listed, and nothing else", () => {

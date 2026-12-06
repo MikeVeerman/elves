@@ -553,7 +553,6 @@ describe("web app", () => {
       expect(html).toContain("elf-alert");
       expect(html).toContain("srt sandbox");
       expect(html).toContain("Codex runs in its own sandbox");
-      expect(html).toContain("opencode runs with every permission");
       expect(html).toContain("network");
       expect(html).toContain("ELVES_PASSWORD");
       expect(html).toContain('action="/warning/acknowledge"');
