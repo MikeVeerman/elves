@@ -21,13 +21,14 @@ describe("agentCommand", () => {
     ]);
   });
 
-  it("runs codex exec with JSON events and no approval prompts", () => {
+  it("runs codex exec in its own workspace sandbox, with network open and no approval prompts", () => {
+    const sandbox = ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"];
     expect(agentCommand("codex", "do it", "")).toEqual({
       bin: "codex",
-      args: ["exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--", "do it"],
+      args: ["exec", "--json", ...sandbox, "--skip-git-repo-check", "--", "do it"],
     });
     expect(agentCommand("codex", "do it", "gpt-6.2-sol").args).toEqual([
-      "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
+      "exec", "--json", ...sandbox, "--skip-git-repo-check",
       "--model", "gpt-6.2-sol", "--", "do it",
     ]);
   });

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import type { AgentName } from "./agents.ts";
 
-/** Agents that run inside the sandbox. Codex and opencode still run with full access. */
+/** Agents that run inside the srt sandbox. Codex uses its own sandbox, and opencode runs with full access. */
 export const SANDBOXED_AGENTS = ["claude", "pi"] as const;
 export type SandboxedAgent = (typeof SANDBOXED_AGENTS)[number];
 
