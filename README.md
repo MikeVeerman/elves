@@ -56,6 +56,8 @@ server's time zone.
 
 - **Loop or timed**: work through a backlog, or run on a schedule with an easy schedule picker.
 - **Any of four agents**: pi, Claude Code, Codex or opencode, picked per elf.
+- **Sandboxed agents**: every agent runs in a sandbox that limits what it can write and, for most,
+  which hosts it can reach. See Safety below.
 - **Model dropdown** filled from each agent's own model list (`pi --list-models`, `opencode models`,
   `~/.codex/models_cache.json`; Claude has a fixed list).
 - **Live output**: watch a running agent's tool calls and messages as they happen.
@@ -87,6 +89,9 @@ server's time zone.
 ## Getting started
 
 You need **Node 24 or newer**, plus at least one of the agents installed and logged in.
+
+On Linux, the sandbox also needs [bubblewrap](https://github.com/containers/bubblewrap): install the
+`bubblewrap` package (`bwrap` must be on your `PATH`). macOS has the sandbox it needs built in.
 
 ```sh
 npm install
@@ -159,7 +164,7 @@ Tailscale encrypts the traffic between your devices).
 - **Starting a timed elf** doesn't run it straight away; it waits for the next time on its schedule.
 - **Wake up** ends the wait and starts one run now. Nothing else changes: a timed elf still runs at
   its next scheduled time, which makes it the way to try a timed elf out. Note that the run is a
-  real one — the agent does its work for real, with every permission. And if that run is still going
+  real one — the agent does its work for real, inside its sandbox. And if that run is still going
   when the scheduled time arrives, that time is skipped, as always.
 - **Model lists** are read once at startup. Restart the server to pick up new models.
 
