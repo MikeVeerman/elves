@@ -551,7 +551,8 @@ describe("web app", () => {
 
       expect(html).toContain('<dialog id="permissions-warning"');
       expect(html).toContain("elf-alert");
-      expect(html).toContain("every permission");
+      expect(html).toContain("srt sandbox");
+      expect(html).toContain("Codex and opencode run with every permission");
       expect(html).toContain("network");
       expect(html).toContain("ELVES_PASSWORD");
       expect(html).toContain('action="/warning/acknowledge"');
