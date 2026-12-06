@@ -267,9 +267,11 @@ function permissionsWarning(): Html {
   return html`<dialog id="permissions-warning" aria-labelledby="warning-title">
       <div class="warning-elf">${elf("alert", 96)}</div>
       <h2 id="warning-title">Before you hire any elves</h2>
-      <p><strong>Agents run with every permission.</strong> Elves starts Claude Code, Codex, pi and
-        opencode without permission prompts. An elf can run any command, change or delete any file
-        this user account can reach, and push code.</p>
+      <p><strong>Claude Code and pi run in an srt sandbox.</strong> They can write only to the elf's
+        folder and their own settings, and reach only the hosts they need.</p>
+      <p><strong>Codex and opencode run with every permission.</strong> Elves starts them without
+        permission prompts or a sandbox. They can run any command, change or delete any file this
+        user account can reach, and push code.</p>
       <p><strong>Keep network access limited.</strong> Only reach Elves on this machine or over a
         private network like your tailnet. Never expose it to the internet.</p>
       <p><strong>Keep the login safe.</strong> Whoever knows <code>ELVES_USERNAME</code> and

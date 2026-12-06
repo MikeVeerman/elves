@@ -124,11 +124,17 @@ Tailscale encrypts the traffic between your devices).
 
 ## ⚠️ Safety
 
-- **Agents run with full access and are never asked for permission.** Claude gets
-  `--dangerously-skip-permissions` and Codex gets `--dangerously-bypass-approvals-and-sandbox`. pi
-  and opencode allow everything by default. Nobody is around to approve anything, so an elf would
-  get stuck otherwise. Only point elves at directories and backlogs you trust: whoever can write
-  to the backlog can tell the agent what to do.
+- **Claude Code and pi run in an [srt](https://github.com/anthropic-experimental/sandbox-runtime)
+  sandbox.** They can write only to the elf's working directory, their own settings folder and the
+  temp folder. Network access is limited to the hosts they need: Anthropic's API for Claude, and the
+  hosts from pi's `models.json` for pi. Sandboxing uses bubblewrap on Linux and `sandbox-exec` on
+  macOS. Apple has deprecated `sandbox-exec`, so it may stop working in a future macOS release.
+- **Codex and opencode run with full access and are never asked for permission.** Codex gets
+  `--dangerously-bypass-approvals-and-sandbox`. Claude also gets `--dangerously-skip-permissions`,
+  because nobody is there to answer its prompts inside the sandbox. opencode allows everything by
+  default. Nobody is around to approve anything, so an elf would get stuck otherwise. Only point
+  elves at directories and backlogs you trust: whoever can write to the backlog can tell the agent
+  what to do.
 - **Anyone who can log in can make agents do anything.** Pick a strong password, and don't expose
   Elves to the open internet.
 - **Other websites can't use your session.** The session cookie is signed and `SameSite=Lax`, so the
