@@ -17,7 +17,7 @@ export type AgentRequest = {
 };
 export type RunAgent = (request: AgentRequest) => Promise<RunResult>;
 
-/** Claude Code and pi run inside the srt sandbox. Codex and opencode run with full access. */
+/** Claude Code and pi run inside the srt sandbox. Codex and opencode don't use srt. */
 export const runAgent: RunAgent = async ({ agent, model, prompt, ...rest }) => {
   const command = agentCommand(agent, prompt, model);
   const log = createLog(agent);
@@ -34,7 +34,7 @@ export const runAgent: RunAgent = async ({ agent, model, prompt, ...rest }) => {
 /**
  * The command line that runs an agent once, without a human in the loop.
  * Agents get no permission prompts: nobody is there to answer one, so a factory would stall otherwise.
- * Claude and pi then run inside the sandbox (see sandbox.ts). Codex and opencode run with full access.
+ * Claude and pi run inside the srt sandbox (see sandbox.ts). Codex uses its own sandbox. opencode runs with full access.
  * The prompt always comes after "--", so a prompt starting with "-" isn't read as an option.
  */
 export function agentCommand(agent: AgentName, prompt: string, model: string): { bin: string; args: string[] } {
@@ -51,7 +51,12 @@ export function agentCommand(agent: AgentName, prompt: string, model: string): {
     case "codex":
       return {
         bin: "codex",
-        args: ["exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", ...modelArgs, ...promptArgs],
+        // Codex's own sandbox: writes only inside the elf's folder. Its network is open, because
+        // Codex can't reach the internet through the srt sandbox (see the open network issue).
+        args: [
+          "exec", "--json", "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true",
+          "--skip-git-repo-check", ...modelArgs, ...promptArgs,
+        ],
       };
     case "opencode":
       return { bin: "opencode", args: ["run", "--format", "json", ...modelArgs, ...promptArgs] };
