@@ -52,7 +52,7 @@ describe("sandboxSettings", () => {
   });
 
   it("lets claude reach only its API and write the elf's folder and its own config", () => {
-    const settings = sandboxSettings({ agent: "claude", home, hosts: [] });
+    const settings = sandboxSettings({ agent: "claude", home });
 
     expect(settings.network.allowedDomains).toEqual(["api.anthropic.com", "statsig.anthropic.com", "sentry.io"]);
     expect(settings.filesystem.allowWrite).toEqual(
@@ -61,21 +61,24 @@ describe("sandboxSettings", () => {
   });
 
   it("lets pi reach the hosts its providers use and write its own config", () => {
-    const settings = sandboxSettings({ agent: "pi", home, hosts: ["api.example.com"] });
+    mkdirSync(join(home, ".pi", "agent"), { recursive: true });
+    writeFileSync(join(home, ".pi", "agent", "models.json"), JSON.stringify({ p: { baseUrl: "https://api.example.com/v1" } }));
+
+    const settings = sandboxSettings({ agent: "pi", home });
 
     expect(settings.network.allowedDomains).toEqual(["api.example.com"]);
     expect(settings.filesystem.allowWrite).toEqual(expect.arrayContaining([".", `${home}/.pi`]));
   });
 
-  it("denies all network except the listed hosts, and nothing else", () => {
-    const settings = sandboxSettings({ agent: "pi", home, hosts: [] });
+  it("denies all network except the hosts listed, and nothing else", () => {
+    const settings = sandboxSettings({ agent: "pi", home });
 
     expect(settings.network).toEqual({ allowedDomains: [], deniedDomains: [] });
     expect(settings.filesystem.denyWrite).toEqual([]);
   });
 
   it("writes to the temp folder, so agents can make their scratch files", () => {
-    const settings = sandboxSettings({ agent: "claude", home, hosts: [] });
+    const settings = sandboxSettings({ agent: "claude", home });
 
     expect(settings.filesystem.allowWrite).toContain("/tmp");
   });
@@ -93,7 +96,7 @@ describe("sandboxCommand", () => {
 
 describe("writeSandboxSettings", () => {
   it("writes the settings to a file, and removes it on cleanup", () => {
-    const settings = sandboxSettings({ agent: "claude", home: "/home/x", hosts: [] });
+    const settings = sandboxSettings({ agent: "claude", home: "/home/x" });
 
     const { path, cleanup } = writeSandboxSettings(settings);
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(settings);

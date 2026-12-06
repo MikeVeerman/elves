@@ -12,15 +12,6 @@ export function isSandboxed(agent: AgentName): agent is SandboxedAgent {
   return (SANDBOXED_AGENTS as readonly string[]).includes(agent);
 }
 
-/** The hosts each agent needs for its own API. pi's hosts come from its models.json. */
-const CLAUDE_HOSTS = ["api.anthropic.com", "statsig.anthropic.com", "sentry.io"];
-
-/** Folders each agent keeps its settings and login in. They must be writable. */
-const AGENT_WRITE_PATHS: Record<SandboxedAgent, (home: string) => string[]> = {
-  claude: (home) => [`${home}/.claude`, `${home}/.claude.json`, `${home}/.cache`, `${home}/.local/state`],
-  pi: (home) => [`${home}/.pi`, `${home}/.cache`],
-};
-
 /** The settings file that `srt` reads. Network is off except for `allowedDomains`. */
 export type SandboxSettings = {
   network: { allowedDomains: string[]; deniedDomains: string[] };
@@ -47,23 +38,27 @@ export function piHosts(home: string): string[] {
   return [...hosts];
 }
 
+/** What each sandboxed agent needs: the hosts for its own API, and the folders for its settings and login. */
+const AGENT_SANDBOX: Record<SandboxedAgent, { hosts: (home: string) => string[]; configPaths: (home: string) => string[] }> = {
+  claude: {
+    hosts: () => ["api.anthropic.com", "statsig.anthropic.com", "sentry.io"],
+    configPaths: (home) => [`${home}/.claude`, `${home}/.claude.json`, `${home}/.cache`, `${home}/.local/state`],
+  },
+  pi: {
+    hosts: piHosts,
+    configPaths: (home) => [`${home}/.pi`, `${home}/.cache`],
+  },
+};
+
 /** `.` is the elf's folder: srt runs the agent there. */
-export function sandboxSettings({
-  agent,
-  home,
-  hosts,
-}: {
-  agent: SandboxedAgent;
-  home: string;
-  hosts: string[];
-}): SandboxSettings {
-  const allowedDomains = agent === "claude" ? CLAUDE_HOSTS : hosts;
+export function sandboxSettings({ agent, home }: { agent: SandboxedAgent; home: string }): SandboxSettings {
+  const { hosts, configPaths } = AGENT_SANDBOX[agent];
   return {
-    network: { allowedDomains, deniedDomains: [] },
+    network: { allowedDomains: hosts(home), deniedDomains: [] },
     filesystem: {
       denyRead: [],
       // The elf's folder, the temp folder (agents write scratch files there), and the agent's own config.
-      allowWrite: [".", "/tmp", realpathSync(tmpdir()), ...AGENT_WRITE_PATHS[agent](home)],
+      allowWrite: [".", "/tmp", realpathSync(tmpdir()), ...configPaths(home)],
       denyWrite: [],
     },
   };

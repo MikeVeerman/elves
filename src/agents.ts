@@ -1,7 +1,7 @@
 import { PiLog, ClaudeLog, CodexLog, OpencodeLog, type EventLog } from "./parsers.ts";
 import { homedir } from "node:os";
 import { runCommand, type RunResult } from "./runner.ts";
-import { isSandboxed, piHosts, sandboxCommand, sandboxSettings, writeSandboxSettings } from "./sandbox.ts";
+import { isSandboxed, sandboxCommand, sandboxSettings, writeSandboxSettings } from "./sandbox.ts";
 
 export const AGENTS = ["pi", "claude", "codex", "opencode"] as const;
 export type AgentName = (typeof AGENTS)[number];
@@ -23,10 +23,7 @@ export const runAgent: RunAgent = async ({ agent, model, prompt, ...rest }) => {
   const log = createLog(agent);
   if (!isSandboxed(agent)) return runCommand({ ...command, log, ...rest });
 
-  const home = homedir();
-  const settings = writeSandboxSettings(
-    sandboxSettings({ agent, home, hosts: agent === "pi" ? piHosts(home) : [] }),
-  );
+  const settings = writeSandboxSettings(sandboxSettings({ agent, home: homedir() }));
   try {
     return await runCommand({ ...sandboxCommand(command, settings.path), log, ...rest });
   } finally {
