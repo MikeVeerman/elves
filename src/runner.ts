@@ -14,8 +14,6 @@ export type CommandRequest = {
   /** Aborting it stops the command right away (force stop). */
   signal?: AbortSignal;
   onOutput?: (text: string) => void;
-  /** Extra environment variables for the command, on top of the server's own. */
-  env?: Record<string, string>;
 };
 export type RunResult = { exitCode: number | null; output: string; finalText: string };
 
@@ -53,7 +51,6 @@ export const runCommand = ({
   killGraceMs = 5000,
   signal,
   onOutput,
-  env = {},
 }: CommandRequest): Promise<RunResult> =>
   new Promise((resolve, reject) => {
     const cwd = expandHome(directory);
@@ -61,7 +58,7 @@ export const runCommand = ({
     if (!existsSync(cwd)) return reject(new Error(`Working directory does not exist: ${cwd}`));
 
     // Own process group (detached), so a timeout can kill the agent and every command it started.
-    const child = spawn(bin, args, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const child = spawn(bin, args, { cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
     let output = "";
     const emit = (text: string) => {
       if (!text) return;

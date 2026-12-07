@@ -8,6 +8,11 @@ import type { AgentName } from "./agents.ts";
 export type SandboxSettings = {
   network: { allowedDomains: string[]; deniedDomains: string[] };
   filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
+  /**
+   * macOS only: lets the sandbox reach the system's trust service (`com.apple.trustd.agent`).
+   * Programs that check TLS certificates through it fail without it: Codex, and Go programs like `gh`.
+   */
+  enableWeakerNetworkIsolation: boolean;
 };
 
 /**
@@ -76,17 +81,8 @@ export function sandboxSettings({
       allowWrite: [".", "/tmp", realpathSync(tmpdir()), ...configPaths(home)],
       denyWrite: [],
     },
+    enableWeakerNetworkIsolation: true,
   };
-}
-
-/**
- * Environment variables an agent needs to work inside the sandbox.
- * On macOS, Codex checks TLS certificates through the system's trust service, which the sandbox blocks,
- * so every HTTPS request fails. Given a CA file, Codex checks certificates itself and works.
- */
-export function sandboxEnv(agent: AgentName, platform: NodeJS.Platform = process.platform): Record<string, string> {
-  if (agent === "codex" && platform === "darwin") return { CODEX_CA_CERTIFICATE: "/etc/ssl/cert.pem" };
-  return {};
 }
 
 /** The `srt` command-line program, found inside the installed package. */

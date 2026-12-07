@@ -137,9 +137,11 @@ Tailscale encrypts the traffic between your devices).
   config for pi and opencode. Sandboxing uses bubblewrap on Linux and `sandbox-exec` on macOS. Apple
   has deprecated `sandbox-exec`, so it may stop working in a future macOS release.
 - **Codex's own sandbox is off**, because srt is its sandbox (macOS can't start a sandbox inside
-  another one). On macOS, Elves points Codex at the system's certificate file
-  (`CODEX_CA_CERTIFICATE=/etc/ssl/cert.pem`), because the sandbox blocks the service that Codex
-  normally uses to check certificates.
+  another one).
+- **On macOS, the sandbox can reach the system's trust service** (`com.apple.trustd.agent`, srt's
+  `enableWeakerNetworkIsolation`). Codex and Go programs such as `gh` check TLS certificates through
+  it and can't make any HTTPS request without it. srt warns that this service could be used to send
+  data out of the sandbox, past the host list.
 - **Nobody is asked for permission.** Claude also gets `--dangerously-skip-permissions`, because
   nobody is there to answer its prompts inside the sandbox. Only point elves at directories and
   backlogs you trust: whoever can write to the backlog can tell the agent what to do.
