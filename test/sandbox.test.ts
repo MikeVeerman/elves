@@ -3,18 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
-import { configHosts, parseAllowedHosts, sandboxEnv, sandboxSettings, sandboxCommand, writeSandboxSettings } from "../src/sandbox.ts";
-
-describe("sandboxEnv", () => {
-  it("gives Codex a CA file on macOS, because the sandbox blocks the system's certificate check", () => {
-    expect(sandboxEnv("codex", "darwin")).toEqual({ CODEX_CA_CERTIFICATE: "/etc/ssl/cert.pem" });
-  });
-
-  it("adds nothing for Codex on Linux, or for the other agents", () => {
-    expect(sandboxEnv("codex", "linux")).toEqual({});
-    for (const agent of ["claude", "pi", "opencode"] as const) expect(sandboxEnv(agent, "darwin")).toEqual({});
-  });
-});
+import { configHosts, parseAllowedHosts, sandboxSettings, sandboxCommand, writeSandboxSettings } from "../src/sandbox.ts";
 
 describe("configHosts", () => {
   let dir: string;
@@ -116,6 +105,10 @@ describe("sandboxSettings", () => {
     const settings = sandboxSettings({ agent: "claude", home, extraHosts: ["github.com", "api.anthropic.com"] });
 
     expect(settings.network.allowedDomains).toEqual(["api.anthropic.com", "statsig.anthropic.com", "sentry.io", "github.com"]);
+  });
+
+  it("lets programs check TLS certificates through macOS's trust service, which Codex and gh need", () => {
+    expect(sandboxSettings({ agent: "codex", home }).enableWeakerNetworkIsolation).toBe(true);
   });
 
   it("writes to the temp folder, so agents can make their scratch files", () => {
