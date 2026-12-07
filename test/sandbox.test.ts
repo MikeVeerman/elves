@@ -3,16 +3,16 @@ import { mkdtempSync, mkdirSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
-import { SANDBOXED_AGENTS, isSandboxed, configHosts, sandboxSettings, sandboxCommand, writeSandboxSettings } from "../src/sandbox.ts";
+import { configHosts, parseAllowedHosts, sandboxEnv, sandboxSettings, sandboxCommand, writeSandboxSettings } from "../src/sandbox.ts";
 
-describe("SANDBOXED_AGENTS", () => {
-  it("covers claude, pi and opencode", () => {
-    expect(SANDBOXED_AGENTS).toEqual(["claude", "pi", "opencode"]);
+describe("sandboxEnv", () => {
+  it("gives Codex a CA file on macOS, because the sandbox blocks the system's certificate check", () => {
+    expect(sandboxEnv("codex", "darwin")).toEqual({ CODEX_CA_CERTIFICATE: "/etc/ssl/cert.pem" });
   });
 
-  it("leaves codex out, because it has its own sandbox", () => {
-    expect(isSandboxed("codex")).toBe(false);
-    expect(isSandboxed("pi")).toBe(true);
+  it("adds nothing for Codex on Linux, or for the other agents", () => {
+    expect(sandboxEnv("codex", "linux")).toEqual({});
+    for (const agent of ["claude", "pi", "opencode"] as const) expect(sandboxEnv(agent, "darwin")).toEqual({});
   });
 });
 
@@ -83,6 +83,13 @@ describe("sandboxSettings", () => {
     expect(settings.filesystem.allowWrite).toEqual(expect.arrayContaining([".", `${home}/.pi`]));
   });
 
+  it("lets codex reach only OpenAI and write the elf's folder and its own config", () => {
+    const settings = sandboxSettings({ agent: "codex", home });
+
+    expect(settings.network.allowedDomains).toEqual(["chatgpt.com", "api.openai.com", "auth.openai.com"]);
+    expect(settings.filesystem.allowWrite).toEqual(expect.arrayContaining([".", `${home}/.codex`]));
+  });
+
   it("lets opencode reach the hosts in its config and write its config and data", () => {
     mkdirSync(join(home, ".config", "opencode"), { recursive: true });
     writeFileSync(
@@ -103,6 +110,12 @@ describe("sandboxSettings", () => {
 
     expect(settings.network).toEqual({ allowedDomains: [], deniedDomains: [] });
     expect(settings.filesystem.denyWrite).toEqual([]);
+  });
+
+  it("adds the elf's own allowed hosts to the agent's hosts, without repeats", () => {
+    const settings = sandboxSettings({ agent: "claude", home, extraHosts: ["github.com", "api.anthropic.com"] });
+
+    expect(settings.network.allowedDomains).toEqual(["api.anthropic.com", "statsig.anthropic.com", "sentry.io", "github.com"]);
   });
 
   it("writes to the temp folder, so agents can make their scratch files", () => {
@@ -131,5 +144,34 @@ describe("writeSandboxSettings", () => {
 
     cleanup();
     expect(existsSync(path)).toBe(false);
+  });
+});
+
+describe("parseAllowedHosts", () => {
+  it("reads hosts one per line, or separated by commas and spaces, without repeats", () => {
+    expect(parseAllowedHosts("github.com\napi.github.com, example.org  github.com\n\n")).toEqual([
+      "github.com",
+      "api.github.com",
+      "example.org",
+    ]);
+  });
+
+  it("cuts URLs down to their host, keeping a port", () => {
+    expect(parseAllowedHosts("https://github.com/org/repo/issues?q=1\nhttp://localhost:8080/x\nGitHub.com/foo")).toEqual([
+      "github.com",
+      "localhost:8080",
+    ]);
+  });
+
+  it("keeps wildcards and IP addresses", () => {
+    expect(parseAllowedHosts("*.github.com 100.120.131.76:8080")).toEqual(["*.github.com", "100.120.131.76:8080"]);
+  });
+
+  it("is empty for an empty field", () => {
+    expect(parseAllowedHosts("   ")).toEqual([]);
+  });
+
+  it.each(["*", "github.*", "not a host!", "https://", "-bad.com", "a..b"])("refuses %j", (entry) => {
+    expect(parseAllowedHosts(entry)).toBeUndefined();
   });
 });

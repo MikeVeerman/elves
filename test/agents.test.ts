@@ -21,8 +21,8 @@ describe("agentCommand", () => {
     ]);
   });
 
-  it("runs codex exec in its own workspace sandbox, with network open and no approval prompts", () => {
-    const sandbox = ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"];
+  it("runs codex exec with its own sandbox off, because it runs inside srt", () => {
+    const sandbox = ["--sandbox", "danger-full-access"];
     expect(agentCommand("codex", "do it", "")).toEqual({
       bin: "codex",
       args: ["exec", "--json", ...sandbox, "--skip-git-repo-check", "--", "do it"],

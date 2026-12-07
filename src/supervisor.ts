@@ -174,6 +174,7 @@ export class Supervisor {
         prompt: factory.kind === "loop" ? buildPrompt(factory.prompt) : factory.prompt,
         directory: factory.directory,
         timeoutMs: factory.maxRunMinutes * 60_000,
+        allowedHosts: factory.allowedHosts,
         signal,
         onOutput: (text) => live.append(runId, text),
       });

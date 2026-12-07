@@ -3,6 +3,7 @@ import type { FactoryInput, ElfKind } from "./store.ts";
 import type { ModelLists } from "./models.ts";
 import { AGENTS, type AgentName } from "./agents.ts";
 import type { Html } from "./layout.ts";
+import { parseAllowedHosts } from "./sandbox.ts";
 import { followAgentChoice, followScheduleChoices } from "./form-scripts.ts";
 import {
   DEFAULT_SCHEDULE_FORM,
@@ -25,6 +26,7 @@ export const NEW_FACTORY: FactoryInput = {
   model: "",
   idleMinutes: 30,
   maxRunMinutes: 60,
+  allowedHosts: [],
 };
 
 // Node timers can't wait longer than ~24.8 days; longer values fire right away. One week is plenty.
@@ -32,7 +34,7 @@ const MAX_MINUTES = 7 * 24 * 60;
 
 export const INVALID_FORM =
   `Please fill in a name, prompt and directory, pick an agent, use whole minutes from 1 to ${MAX_MINUTES}, ` +
-  "and give a timed elf a valid schedule.";
+  "give a timed elf a valid schedule, and list allowed hosts as hosts or URLs.";
 
 const REPEAT_LABELS: Record<Repeat, string> = {
   minutes: "Every few minutes",
@@ -56,6 +58,7 @@ export async function readFactoryForm(request: Request): Promise<FactoryInput | 
   const kind = field("kind") as ElfKind;
   const schedule = kind === "timed" ? toCron(readScheduleForm(field)) : "";
   const idleMinutes = minutes("idleMinutes");
+  const allowedHosts = parseAllowedHosts(field("allowedHosts"));
 
   const input = {
     name: field("name"),
@@ -68,6 +71,7 @@ export async function readFactoryForm(request: Request): Promise<FactoryInput | 
     // A timed elf doesn't nap between runs, so its wait time only has to make sense for a loop elf.
     idleMinutes: kind === "timed" && !inRange(idleMinutes) ? NEW_FACTORY.idleMinutes : idleMinutes,
     maxRunMinutes: minutes("maxRunMinutes"),
+    allowedHosts: allowedHosts ?? [],
   };
   const valid =
     input.name &&
@@ -76,7 +80,8 @@ export async function readFactoryForm(request: Request): Promise<FactoryInput | 
     (kind === "loop" || (kind === "timed" && schedule !== undefined)) &&
     AGENTS.includes(input.agent) &&
     inRange(input.idleMinutes) &&
-    inRange(input.maxRunMinutes);
+    inRange(input.maxRunMinutes) &&
+    allowedHosts !== undefined;
   return valid ? input : undefined;
 }
 
@@ -177,6 +182,13 @@ export function factoryForm(action: string, factory: FactoryInput, button: strin
           <input type="number" min="1" max="${MAX_MINUTES}" step="1" name="maxRunMinutes" value="${factory.maxRunMinutes}" required>
         </label>
       </div>
+      <label>Allowed hosts
+        <textarea name="allowedHosts" rows="3" spellcheck="false"
+          placeholder="github.com&#10;api.github.com">${factory.allowedHosts.join("\n")}</textarea>
+      </label>
+      <p class="note">The sandbox blocks the internet, apart from the agent's own API. List the hosts or URLs this
+        elf may also reach, one per line. A URL is cut down to its host; <code>*.example.com</code> allows every
+        subdomain. GitHub needs <code>github.com</code> and <code>api.github.com</code>.</p>
       <label>Prompt <textarea name="prompt" rows="8" required>${factory.prompt}</textarea></label>
       <button>${button}</button>
     </form>

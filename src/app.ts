@@ -267,10 +267,9 @@ function permissionsWarning(): Html {
   return html`<dialog id="permissions-warning" aria-labelledby="warning-title">
       <div class="warning-elf">${elf("alert", 96)}</div>
       <h2 id="warning-title">Before you hire any elves</h2>
-      <p><strong>Claude Code, pi and opencode run in an srt sandbox.</strong> They can write only to
-        the elf's folder and their own settings, and reach only the hosts they need.</p>
-      <p><strong>Codex runs in its own sandbox.</strong> It can write only to the elf's folder, but
-        it can reach any website.</p>
+      <p><strong>Every agent runs in an srt sandbox.</strong> It can write only to
+        the elf's folder and its own settings, and reach only the hosts it needs plus the
+        ones you list under the elf's allowed hosts.</p>
       <p><strong>Keep network access limited.</strong> Only reach Elves on this machine or over a
         private network like your tailnet. Never expose it to the internet.</p>
       <p><strong>Keep the login safe.</strong> Whoever knows <code>ELVES_USERNAME</code> and

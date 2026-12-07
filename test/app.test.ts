@@ -137,7 +137,7 @@ describe("web app", () => {
       const html = await (await req("/factories/new")).text();
 
       expect(html).toContain('action="/factories"');
-      for (const field of ["name", "agent", "model", "directory", "idleMinutes", "maxRunMinutes", "prompt"]) {
+      for (const field of ["name", "agent", "model", "directory", "idleMinutes", "maxRunMinutes", "allowedHosts", "prompt"]) {
         expect(html).toContain(`name="${field}"`);
       }
     });
@@ -201,6 +201,12 @@ describe("web app", () => {
       expect(res.headers.get("location")).toBe(`/factories/${factory.id}`);
     });
 
+    it("saves the allowed hosts, cutting URLs down to their host", async () => {
+      await req("/factories", form({ ...validForm, allowedHosts: "https://github.com/org/repo/issues\r\napi.github.com" }));
+
+      expect(store.listFactories()[0].allowedHosts).toEqual(["github.com", "api.github.com"]);
+    });
+
     it("accepts the agent default model", async () => {
       await req("/factories", form({ ...validForm, model: "" }));
 
@@ -217,6 +223,7 @@ describe("web app", () => {
       ["a fractional wait time", { idleMinutes: "1.5" }],
       ["a wait time over a week", { idleMinutes: "10081" }],
       ["a max run time over a week", { maxRunMinutes: "10081" }],
+      ["an allowed host that isn't a host", { allowedHosts: "github.com\nnot a host!" }],
     ])("rejects %s", async (_, change) => {
       const res = await req("/factories", form({ ...validForm, ...change }));
 
@@ -291,6 +298,14 @@ describe("web app", () => {
 
       expect(res.status).toBe(303);
       expect(store.getFactory(id)).toMatchObject({ name: "b", agent: "codex", model: "", idleMinutes: 10 });
+    });
+
+    it("shows the saved allowed hosts in the form, one per line", async () => {
+      store.updateFactory(id, { ...store.getFactory(id)!, allowedHosts: ["github.com", "api.github.com"] });
+
+      const html = await (await req(`/factories/${id}`)).text();
+
+      expect(html).toContain(">github.com\napi.github.com</textarea>");
     });
 
     it("rejects an update with missing fields", async () => {
@@ -552,7 +567,6 @@ describe("web app", () => {
       expect(html).toContain('<dialog id="permissions-warning"');
       expect(html).toContain("elf-alert");
       expect(html).toContain("srt sandbox");
-      expect(html).toContain("Codex runs in its own sandbox");
       expect(html).toContain("network");
       expect(html).toContain("ELVES_PASSWORD");
       expect(html).toContain('action="/warning/acknowledge"');
