@@ -67,7 +67,7 @@ describe("Supervisor", () => {
     live = new LiveRuns();
     store = new Store(":memory:");
     factoryId = store.createFactory(
-      factoryInput({ prompt: "Do work", directory: "/work", agent: "claude", model: "claude-opus-5-5", idleMinutes: 2, maxRunMinutes: 15 }),
+      factoryInput({ prompt: "Do work", directory: "/work", agent: "claude", model: "claude-opus-5-5", idleMinutes: 2, maxRunMinutes: 15, allowedHosts: ["github.com"] }),
     );
     piCalls = [];
     piResults = [];
@@ -92,7 +92,7 @@ describe("Supervisor", () => {
     });
   });
 
-  it("runs the factory's agent and model with its prompt, directory and max run time", async () => {
+  it("runs the factory's agent and model with its prompt, directory, max run time and allowed hosts", async () => {
     supervisor.start(factoryId);
 
     await vi.waitFor(() => expect(piCalls).toHaveLength(1));
@@ -102,6 +102,7 @@ describe("Supervisor", () => {
       prompt: buildPrompt("Do work"),
       directory: "/work",
       timeoutMs: 15 * 60_000,
+      allowedHosts: ["github.com"],
     });
   });
 

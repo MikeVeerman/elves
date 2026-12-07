@@ -40,6 +40,12 @@ exit \${FAKE_EXIT:-0}
     expect(result.output).toContain(`cwd: ${workDir}`);
   });
 
+  it("passes extra environment variables, on top of the server's own", async () => {
+    const result = await run({ env: { FAKE_EXIT: "4" } });
+
+    expect(result.exitCode).toBe(4);
+  });
+
   it("turns JSON events into a readable log", async () => {
     const result = await run();
 

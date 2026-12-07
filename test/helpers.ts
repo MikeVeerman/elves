@@ -11,6 +11,7 @@ export function factoryInput(overrides: Partial<FactoryInput> = {}): FactoryInpu
     model: "",
     idleMinutes: 30,
     maxRunMinutes: 60,
+    allowedHosts: [],
     ...overrides,
   };
 }

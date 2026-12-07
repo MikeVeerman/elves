@@ -17,6 +17,8 @@ export type Factory = {
   idleMinutes: number;
   /** A run that takes longer than this gets killed and marked failed. */
   maxRunMinutes: number;
+  /** Extra hosts the sandboxed agent may reach, on top of the ones it needs for its own API. */
+  allowedHosts: string[];
   enabled: boolean;
 };
 
@@ -74,6 +76,7 @@ const ADDED_FACTORY_COLUMNS = {
   max_run_minutes: "INTEGER NOT NULL DEFAULT 60",
   kind: "TEXT NOT NULL DEFAULT 'loop'",
   schedule: "TEXT NOT NULL DEFAULT ''",
+  allowed_hosts: "TEXT NOT NULL DEFAULT ''",
 };
 
 const RUN_COLUMNS = `id, factory_id AS factoryId, status, exit_code AS exitCode, output,
@@ -99,8 +102,8 @@ export class Store {
   createFactory(input: FactoryInput): number {
     const result = this.db
       .prepare(
-        `INSERT INTO factories (name, prompt, directory, agent, model, idle_minutes, max_run_minutes, kind, schedule)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO factories (name, prompt, directory, agent, model, idle_minutes, max_run_minutes, kind, schedule, allowed_hosts)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(...factoryValues(input));
     return Number(result.lastInsertRowid);
@@ -119,7 +122,7 @@ export class Store {
     this.db
       .prepare(
         `UPDATE factories SET name = ?, prompt = ?, directory = ?, agent = ?, model = ?,
-         idle_minutes = ?, max_run_minutes = ?, kind = ?, schedule = ? WHERE id = ?`,
+         idle_minutes = ?, max_run_minutes = ?, kind = ?, schedule = ?, allowed_hosts = ? WHERE id = ?`,
       )
       .run(...factoryValues(input), id);
   }
@@ -187,6 +190,7 @@ function factoryValues(input: FactoryInput) {
     input.maxRunMinutes,
     input.kind,
     input.schedule,
+    input.allowedHosts.join("\n"),
   ];
 }
 
@@ -202,6 +206,7 @@ function toFactory(row: Record<string, unknown>): Factory {
     model: row.model as string,
     idleMinutes: row.idle_minutes as number,
     maxRunMinutes: row.max_run_minutes as number,
+    allowedHosts: (row.allowed_hosts as string).split("\n").filter(Boolean),
     enabled: row.enabled === 1,
   };
 }

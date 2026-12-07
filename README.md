@@ -56,7 +56,7 @@ server's time zone.
 
 - **Loop or timed**: work through a backlog, or run on a schedule with an easy schedule picker.
 - **Any of four agents**: pi, Claude Code, Codex or opencode, picked per elf.
-- **Sandboxed agents**: every agent runs in a sandbox that limits what it can write and, for most,
+- **Sandboxed agents**: every agent runs in a sandbox that limits what it can write and
   which hosts it can reach. See Safety below.
 - **Model dropdown** filled from each agent's own model list (`pi --list-models`, `opencode models`,
   `~/.codex/models_cache.json`; Claude has a fixed list).
@@ -84,6 +84,7 @@ server's time zone.
 | Working directory | Where the agent runs. `~` works |
 | Wait when there's nothing to do | Loop elves only: minutes to nap before checking again (default 30). Also used after a failed run |
 | Max run time | Minutes one run may take before it's stopped and marked failed (default 60) |
+| Allowed hosts | Extra hosts the agent may reach, one per line. URLs are cut down to their host, `*.example.com` allows every subdomain. For GitHub issues: `github.com` and `api.github.com` |
 | Prompt | Loop elves: where the backlog is and how to pick the next item. Timed elves: what to do each time |
 
 ## Getting started
@@ -129,15 +130,16 @@ Tailscale encrypts the traffic between your devices).
 
 ## ⚠️ Safety
 
-- **Claude Code, pi and opencode run in an [srt](https://github.com/anthropic-experimental/sandbox-runtime)
-  sandbox.** They can write only to the elf's working directory, their own settings folder and the
-  temp folder. Network access is limited to the hosts they need: Anthropic's API for Claude, and the
-  hosts in pi's `models.json` and opencode's config for pi and opencode. Sandboxing uses bubblewrap on
-  Linux and `sandbox-exec` on macOS. Apple has deprecated `sandbox-exec`, so it may stop working in a
-  future macOS release.
-- **Codex runs in its own sandbox.** It can write only to the elf's working directory, but its
-  network is open: it can reach any website. Codex's sandbox is not the srt sandbox, because Codex
-  can't reach the internet through srt's proxy (see [#9](https://github.com/MikeVeerman/elves/issues/9)).
+- **Every agent runs in an [srt](https://github.com/anthropic-experimental/sandbox-runtime)
+  sandbox.** It can write only to the elf's working directory, its own settings folder and the temp
+  folder. Network access is limited to the hosts it needs, plus the elf's own **Allowed hosts**:
+  Anthropic's API for Claude, OpenAI's for Codex, and the hosts in pi's `models.json` and opencode's
+  config for pi and opencode. Sandboxing uses bubblewrap on Linux and `sandbox-exec` on macOS. Apple
+  has deprecated `sandbox-exec`, so it may stop working in a future macOS release.
+- **Codex's own sandbox is off**, because srt is its sandbox (macOS can't start a sandbox inside
+  another one). On macOS, Elves points Codex at the system's certificate file
+  (`CODEX_CA_CERTIFICATE=/etc/ssl/cert.pem`), because the sandbox blocks the service that Codex
+  normally uses to check certificates.
 - **Nobody is asked for permission.** Claude also gets `--dangerously-skip-permissions`, because
   nobody is there to answer its prompts inside the sandbox. Only point elves at directories and
   backlogs you trust: whoever can write to the backlog can tell the agent what to do.

@@ -1,7 +1,7 @@
 import { PiLog, ClaudeLog, CodexLog, OpencodeLog, type EventLog } from "./parsers.ts";
 import { homedir } from "node:os";
 import { runCommand, type RunResult } from "./runner.ts";
-import { isSandboxed, sandboxCommand, sandboxSettings, writeSandboxSettings } from "./sandbox.ts";
+import { sandboxCommand, sandboxEnv, sandboxSettings, writeSandboxSettings } from "./sandbox.ts";
 
 export const AGENTS = ["pi", "claude", "codex", "opencode"] as const;
 export type AgentName = (typeof AGENTS)[number];
@@ -12,20 +12,19 @@ export type AgentRequest = {
   prompt: string;
   directory: string;
   timeoutMs: number;
+  /** Extra hosts the agent may reach, on top of the ones its own API needs. */
+  allowedHosts?: string[];
   signal?: AbortSignal;
   onOutput?: (text: string) => void;
 };
 export type RunAgent = (request: AgentRequest) => Promise<RunResult>;
 
-/** Claude Code, pi and opencode run inside the srt sandbox. Codex uses its own sandbox. */
-export const runAgent: RunAgent = async ({ agent, model, prompt, ...rest }) => {
+/** Every agent runs inside the srt sandbox. */
+export const runAgent: RunAgent = async ({ agent, model, prompt, allowedHosts = [], ...rest }) => {
   const command = agentCommand(agent, prompt, model);
-  const log = createLog(agent);
-  if (!isSandboxed(agent)) return runCommand({ ...command, log, ...rest });
-
-  const settings = writeSandboxSettings(sandboxSettings({ agent, home: homedir() }));
+  const settings = writeSandboxSettings(sandboxSettings({ agent, home: homedir(), extraHosts: allowedHosts }));
   try {
-    return await runCommand({ ...sandboxCommand(command, settings.path), log, ...rest });
+    return await runCommand({ ...sandboxCommand(command, settings.path), env: sandboxEnv(agent), log: createLog(agent), ...rest });
   } finally {
     settings.cleanup();
   }
@@ -34,7 +33,7 @@ export const runAgent: RunAgent = async ({ agent, model, prompt, ...rest }) => {
 /**
  * The command line that runs an agent once, without a human in the loop.
  * Agents get no permission prompts: nobody is there to answer one, so a factory would stall otherwise.
- * Claude, pi and opencode run inside the srt sandbox (see sandbox.ts). Codex uses its own sandbox.
+ * They all run inside the srt sandbox (see sandbox.ts), which limits what they can write and reach.
  * The prompt always comes after "--", so a prompt starting with "-" isn't read as an option.
  */
 export function agentCommand(agent: AgentName, prompt: string, model: string): { bin: string; args: string[] } {
@@ -51,12 +50,8 @@ export function agentCommand(agent: AgentName, prompt: string, model: string): {
     case "codex":
       return {
         bin: "codex",
-        // Codex's own sandbox: writes only inside the elf's folder. Its network is open, because
-        // Codex can't reach the internet through the srt sandbox (see the open network issue).
-        args: [
-          "exec", "--json", "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true",
-          "--skip-git-repo-check", ...modelArgs, ...promptArgs,
-        ],
+        // Codex's own sandbox is off: srt is the sandbox, and macOS can't start a sandbox inside another one.
+        args: ["exec", "--json", "--sandbox", "danger-full-access", "--skip-git-repo-check", ...modelArgs, ...promptArgs],
       };
     case "opencode":
       return { bin: "opencode", args: ["run", "--format", "json", ...modelArgs, ...promptArgs] };

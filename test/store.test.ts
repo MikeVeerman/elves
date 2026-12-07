@@ -25,6 +25,7 @@ describe("Store", () => {
         schedule: "0 9 * * 1-5",
         idleMinutes: 10,
         maxRunMinutes: 45,
+        allowedHosts: ["github.com", "*.example.org"],
       });
 
       const id = store.createFactory(input);
@@ -45,7 +46,7 @@ describe("Store", () => {
 
     it("updates the settings", () => {
       const id = store.createFactory(factoryInput());
-      const changed = factoryInput({ name: "b", agent: "codex", model: "gpt-6.2-sol", idleMinutes: 5, maxRunMinutes: 90 });
+      const changed = factoryInput({ name: "b", agent: "codex", model: "gpt-6.2-sol", idleMinutes: 5, maxRunMinutes: 90, allowedHosts: ["api.github.com"] });
 
       store.updateFactory(id, changed);
 

@@ -4,14 +4,6 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import type { AgentName } from "./agents.ts";
 
-/** Agents that run inside the srt sandbox. Codex uses its own sandbox. */
-export const SANDBOXED_AGENTS = ["claude", "pi", "opencode"] as const;
-export type SandboxedAgent = (typeof SANDBOXED_AGENTS)[number];
-
-export function isSandboxed(agent: AgentName): agent is SandboxedAgent {
-  return (SANDBOXED_AGENTS as readonly string[]).includes(agent);
-}
-
 /** The settings file that `srt` reads. Network is off except for `allowedDomains`. */
 export type SandboxSettings = {
   network: { allowedDomains: string[]; deniedDomains: string[] };
@@ -44,8 +36,8 @@ export function configHosts(files: string[]): string[] {
   return [...hosts];
 }
 
-/** What each sandboxed agent needs: the hosts for its own API, and the folders for its settings and login. */
-const AGENT_SANDBOX: Record<SandboxedAgent, { hosts: (home: string) => string[]; configPaths: (home: string) => string[] }> = {
+/** What each agent needs: the hosts for its own API, and the folders for its settings and login. */
+const AGENT_SANDBOX: Record<AgentName, { hosts: (home: string) => string[]; configPaths: (home: string) => string[] }> = {
   claude: {
     hosts: () => ["api.anthropic.com", "statsig.anthropic.com", "sentry.io"],
     configPaths: (home) => [`${home}/.claude`, `${home}/.claude.json`, `${home}/.cache`, `${home}/.local/state`],
@@ -54,17 +46,30 @@ const AGENT_SANDBOX: Record<SandboxedAgent, { hosts: (home: string) => string[];
     hosts: (home) => configHosts([join(home, ".pi", "agent", "models.json")]),
     configPaths: (home) => [`${home}/.pi`, `${home}/.cache`],
   },
+  codex: {
+    // chatgpt.com for a ChatGPT login, api.openai.com for an API key, auth.openai.com to refresh the login.
+    hosts: () => ["chatgpt.com", "api.openai.com", "auth.openai.com"],
+    configPaths: (home) => [`${home}/.codex`, `${home}/.cache`],
+  },
   opencode: {
     hosts: (home) => configHosts([join(home, ".config", "opencode", "opencode.json"), join(home, ".config", "opencode", "opencode.jsonc")]),
     configPaths: (home) => [`${home}/.config/opencode`, `${home}/.local/share/opencode`, `${home}/.local/state`, `${home}/.cache`],
   },
 };
 
-/** `.` is the elf's folder: srt runs the agent there. */
-export function sandboxSettings({ agent, home }: { agent: SandboxedAgent; home: string }): SandboxSettings {
+/** `.` is the elf's folder: srt runs the agent there. `extraHosts` are the elf's own allowed hosts. */
+export function sandboxSettings({
+  agent,
+  home,
+  extraHosts = [],
+}: {
+  agent: AgentName;
+  home: string;
+  extraHosts?: string[];
+}): SandboxSettings {
   const { hosts, configPaths } = AGENT_SANDBOX[agent];
   return {
-    network: { allowedDomains: hosts(home), deniedDomains: [] },
+    network: { allowedDomains: [...new Set([...hosts(home), ...extraHosts])], deniedDomains: [] },
     filesystem: {
       denyRead: [],
       // The elf's folder, the temp folder (agents write scratch files there), and the agent's own config.
@@ -72,6 +77,16 @@ export function sandboxSettings({ agent, home }: { agent: SandboxedAgent; home: 
       denyWrite: [],
     },
   };
+}
+
+/**
+ * Environment variables an agent needs to work inside the sandbox.
+ * On macOS, Codex checks TLS certificates through the system's trust service, which the sandbox blocks,
+ * so every HTTPS request fails. Given a CA file, Codex checks certificates itself and works.
+ */
+export function sandboxEnv(agent: AgentName, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  if (agent === "codex" && platform === "darwin") return { CODEX_CA_CERTIFICATE: "/etc/ssl/cert.pem" };
+  return {};
 }
 
 /** The `srt` command-line program, found inside the installed package. */
@@ -91,4 +106,37 @@ export function writeSandboxSettings(settings: SandboxSettings): { path: string;
   const path = join(dir, "srt-settings.json");
   writeFileSync(path, JSON.stringify(settings));
   return { path, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+/**
+ * Reads a list of hosts typed by a person: one per line (commas and spaces work too).
+ * Each entry may be a full URL (`https://github.com/org/repo/issues`), a host (`api.github.com`),
+ * a wildcard (`*.github.com`) or a host with a port (`localhost:8080`). URLs are cut down to their
+ * host, because the sandbox allows hosts, not paths. Returns undefined when an entry isn't a host.
+ */
+export function parseAllowedHosts(text: string): string[] | undefined {
+  const hosts = new Set<string>();
+  for (const entry of text.split(/[\s,]+/).filter(Boolean)) {
+    const host = toHost(entry);
+    if (!host) return undefined;
+    hosts.add(host);
+  }
+  return [...hosts];
+}
+
+const HOST = /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/;
+
+function toHost(entry: string): string | undefined {
+  let host = entry.toLowerCase();
+  if (host.includes("://")) {
+    try {
+      const url = new URL(host);
+      host = url.port ? `${url.hostname}:${url.port}` : url.hostname;
+    } catch {
+      return undefined;
+    }
+  } else {
+    host = host.replace(/[/?#].*$/, "");
+  }
+  return HOST.test(host) ? host : undefined;
 }
