@@ -1,6 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 import type { AgentName } from "./agents.ts";
 
+/** How many runs (at most) to keep per factory. Older idle runs are pruned first. */
+export const KEEP_RUNS_PER_FACTORY = 1000;
+
 export type Factory = {
   id: number;
   name: string;
@@ -13,12 +16,14 @@ export type Factory = {
   agent: AgentName;
   /** Empty means: the agent's own default model. */
   model: string;
-  /** How long to wait before checking again when there was nothing to do (or the run failed). */
+  /** How long to nap when there was nothing to do; also the cap on a failed run's backoff. */
   idleMinutes: number;
   /** A run that takes longer than this gets killed and marked failed. */
   maxRunMinutes: number;
   /** Extra hosts the sandboxed agent may reach, on top of the ones it needs for its own API. */
   allowedHosts: string[];
+  /** Optional cheap command a loop elf runs before spawning the agent, to skip the expensive call when there's no backlog. Empty means: always run the agent. */
+  precheck: string;
   enabled: boolean;
 };
 
@@ -28,12 +33,19 @@ export type ElfKind = "loop" | "timed";
 
 export type RunStatus = "running" | "done" | "idle" | "failed" | "interrupted";
 
+/** Why a failed run failed. `null` for runs that didn't fail. */
+export type RunStatusDetail = "auth" | "timeout" | "model" | "agent" | null;
+
 export type Run = {
   id: number;
   factoryId: number;
   status: RunStatus;
   exitCode: number | null;
   output: string;
+  /** The agent's final message, used to spot the "no task" marker. */
+  finalText: string;
+  /** When the run failed, a rough reason. */
+  statusDetail: RunStatusDetail;
   startedAt: string;
   finishedAt: string | null;
 };
@@ -42,6 +54,8 @@ export type RunResult = {
   status: Exclude<RunStatus, "running">;
   exitCode: number | null;
   output: string;
+  finalText?: string;
+  statusDetail?: RunStatusDetail;
 };
 
 const SCHEMA = `
@@ -58,6 +72,8 @@ const SCHEMA = `
     status TEXT NOT NULL,
     exit_code INTEGER,
     output TEXT NOT NULL DEFAULT '',
+    final_text TEXT NOT NULL DEFAULT '',
+    status_detail TEXT,
     started_at TEXT NOT NULL,
     finished_at TEXT
   );
@@ -77,9 +93,16 @@ const ADDED_FACTORY_COLUMNS = {
   kind: "TEXT NOT NULL DEFAULT 'loop'",
   schedule: "TEXT NOT NULL DEFAULT ''",
   allowed_hosts: "TEXT NOT NULL DEFAULT ''",
+  precheck: "TEXT NOT NULL DEFAULT ''",
+};
+
+const ADDED_RUN_COLUMNS = {
+  final_text: "TEXT NOT NULL DEFAULT ''",
+  status_detail: "TEXT",
 };
 
 const RUN_COLUMNS = `id, factory_id AS factoryId, status, exit_code AS exitCode, output,
+  final_text AS finalText, status_detail AS statusDetail,
   started_at AS startedAt, finished_at AS finishedAt`;
 
 export class Store {
@@ -93,17 +116,21 @@ export class Store {
   }
 
   private addMissingColumns(): void {
-    const existing = new Set(this.db.prepare("PRAGMA table_info(factories)").all().map((c) => c.name));
+    const factoryColumns = new Set(this.db.prepare("PRAGMA table_info(factories)").all().map((c) => c.name));
     for (const [column, definition] of Object.entries(ADDED_FACTORY_COLUMNS)) {
-      if (!existing.has(column)) this.db.exec(`ALTER TABLE factories ADD COLUMN ${column} ${definition}`);
+      if (!factoryColumns.has(column)) this.db.exec(`ALTER TABLE factories ADD COLUMN ${column} ${definition}`);
+    }
+    const runColumns = new Set(this.db.prepare("PRAGMA table_info(runs)").all().map((c) => c.name));
+    for (const [column, definition] of Object.entries(ADDED_RUN_COLUMNS)) {
+      if (!runColumns.has(column)) this.db.exec(`ALTER TABLE runs ADD COLUMN ${column} ${definition}`);
     }
   }
 
   createFactory(input: FactoryInput): number {
     const result = this.db
       .prepare(
-        `INSERT INTO factories (name, prompt, directory, agent, model, idle_minutes, max_run_minutes, kind, schedule, allowed_hosts)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO factories (name, prompt, directory, agent, model, idle_minutes, max_run_minutes, kind, schedule, allowed_hosts, precheck)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(...factoryValues(input));
     return Number(result.lastInsertRowid);
@@ -122,7 +149,7 @@ export class Store {
     this.db
       .prepare(
         `UPDATE factories SET name = ?, prompt = ?, directory = ?, agent = ?, model = ?,
-         idle_minutes = ?, max_run_minutes = ?, kind = ?, schedule = ?, allowed_hosts = ? WHERE id = ?`,
+         idle_minutes = ?, max_run_minutes = ?, kind = ?, schedule = ?, allowed_hosts = ?, precheck = ? WHERE id = ?`,
       )
       .run(...factoryValues(input), id);
   }
@@ -144,8 +171,10 @@ export class Store {
 
   finishRun(id: number, result: RunResult): void {
     this.db
-      .prepare("UPDATE runs SET status = ?, exit_code = ?, output = ?, finished_at = ? WHERE id = ?")
-      .run(result.status, result.exitCode, result.output, now(), id);
+      .prepare(
+        `UPDATE runs SET status = ?, exit_code = ?, output = ?, final_text = ?, status_detail = ?, finished_at = ? WHERE id = ?`,
+      )
+      .run(result.status, result.exitCode, result.output, result.finalText ?? "", result.statusDetail ?? null, now(), id);
   }
 
   getRun(id: number): Run | undefined {
@@ -161,6 +190,27 @@ export class Store {
 
   countRuns(factoryId: number): number {
     return this.db.prepare("SELECT COUNT(*) AS n FROM runs WHERE factory_id = ?").get(factoryId)!.n as number;
+  }
+
+  /**
+   * Bounds the runs table: drops the oldest runs over the per-factory cap, preferring pure-idle
+   * ones so useful history (done/failed) survives the cap. Called on startup. Returns the number
+   * of runs deleted.
+   */
+  pruneRuns(keepPerFactory = KEEP_RUNS_PER_FACTORY): number {
+    let deleted = 0;
+    for (const factory of this.listFactories()) {
+      const excess = this.countRuns(factory.id) - keepPerFactory;
+      if (excess <= 0) continue;
+      const surplus = this.db
+        .prepare("SELECT id FROM runs WHERE factory_id = ? ORDER BY (status = 'idle') DESC, id ASC LIMIT ?")
+        .all(factory.id, excess);
+      for (const row of surplus) {
+        this.db.prepare("DELETE FROM runs WHERE id = ?").run(row.id);
+        deleted++;
+      }
+    }
+    return deleted;
   }
 
   /** Whether someone pressed "I understand" on the permissions warning. */
@@ -191,6 +241,7 @@ function factoryValues(input: FactoryInput) {
     input.kind,
     input.schedule,
     input.allowedHosts.join("\n"),
+    input.precheck,
   ];
 }
 
@@ -207,6 +258,7 @@ function toFactory(row: Record<string, unknown>): Factory {
     idleMinutes: row.idle_minutes as number,
     maxRunMinutes: row.max_run_minutes as number,
     allowedHosts: (row.allowed_hosts as string).split("\n").filter(Boolean),
+    precheck: row.precheck as string,
     enabled: row.enabled === 1,
   };
 }

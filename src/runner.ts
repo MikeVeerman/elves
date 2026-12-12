@@ -15,7 +15,7 @@ export type CommandRequest = {
   signal?: AbortSignal;
   onOutput?: (text: string) => void;
 };
-export type RunResult = { exitCode: number | null; output: string; finalText: string };
+export type RunResult = { exitCode: number | null; output: string; finalText: string; /** True when the run was killed because it exceeded its max run time. */ timedOut?: boolean };
 
 // Process group ids of the commands that are running now.
 const running = new Set<number>();
@@ -69,13 +69,18 @@ export const runCommand = ({
     const pid = child.pid;
     if (pid) running.add(pid);
     let forceKill: NodeJS.Timeout | undefined;
-    const stop = (reason: string) => {
+    let timedOut = false;
+    const stop = (reason: string, killedForTimeout = false) => {
+      if (killedForTimeout) timedOut = true;
       emit(`\n[${reason}]\n`);
       killGroup(pid!);
       // An agent may ignore the stop request. Then it doesn't get a choice.
       forceKill = setTimeout(() => killGroup(pid!, "SIGKILL"), killGraceMs);
     };
-    const timer = setTimeout(() => stop("killed: the run took longer than the max run time"), timeoutMs);
+    const timer = setTimeout(
+      () => stop("killed: the run took longer than the max run time", true),
+      timeoutMs,
+    );
     const onAbort = () => stop("force stopped");
     signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -92,6 +97,6 @@ export const runCommand = ({
       signal?.removeEventListener("abort", onAbort);
       if (pid) running.delete(pid);
       emit(log.end());
-      resolve({ exitCode, output, finalText: log.finalText });
+      resolve({ exitCode, output, finalText: log.finalText, timedOut });
     });
   });

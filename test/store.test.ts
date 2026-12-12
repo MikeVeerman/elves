@@ -130,6 +130,43 @@ describe("Store", () => {
       expect(store.getRun(runId)).toMatchObject({ status: "interrupted" });
       expect(store.getRun(runId)?.finishedAt).toBeTypeOf("string");
     });
+
+    it("persists the agent's final text and a failure reason", () => {
+      const runId = store.startRun(factoryId);
+
+      store.finishRun(runId, { status: "failed", exitCode: 1, output: "oops", finalText: "nope", statusDetail: "auth" });
+
+      expect(store.getRun(runId)).toMatchObject({ status: "failed", finalText: "nope", statusDetail: "auth" });
+    });
+  });
+
+  describe("pruneRuns", () => {
+    const add = (factoryId: number, status: "idle" | "done" | "failed") => {
+      const runId = store.startRun(factoryId);
+      store.finishRun(runId, { status, exitCode: status === "done" ? 0 : 1, output: "" });
+    };
+
+    it("bounds runs per factory, dropping the oldest idle runs first", () => {
+      const id = store.createFactory(factoryInput({ name: "a", prompt: "p", directory: "/a" }));
+      for (let i = 0; i < 7; i++) add(id, "idle");
+      for (let i = 0; i < 3; i++) add(id, "done");
+      for (let i = 0; i < 5; i++) add(id, "idle");
+
+      const deleted = store.pruneRuns(10);
+
+      expect(deleted).toBe(5);
+      expect(store.countRuns(id)).toBe(10);
+      // Useful history survives even though idle runs were dropped.
+      expect(store.listRuns(id).filter((r) => r.status === "done")).toHaveLength(3);
+    });
+
+    it("keeps every run while under the cap", () => {
+      const id = store.createFactory(factoryInput({ name: "a", prompt: "p", directory: "/a" }));
+      for (let i = 0; i < 4; i++) add(id, "idle");
+
+      expect(store.pruneRuns(10)).toBe(0);
+      expect(store.countRuns(id)).toBe(4);
+    });
   });
 
   it("adds the new settings to a database made before they existed", () => {
@@ -150,7 +187,14 @@ describe("Store", () => {
       model: "",
       idleMinutes: 30,
       maxRunMinutes: 60,
+      precheck: "",
     });
+  });
+
+  it("round-trips the precheck command", () => {
+    const id = store.createFactory(factoryInput({ precheck: "gh issue list" }));
+
+    expect(store.getFactory(id)?.precheck).toBe("gh issue list");
   });
 
   describe("permissions warning", () => {

@@ -1,6 +1,9 @@
-import type { Store, RunResult } from "./store.ts";
-import type { RunAgent } from "./agents.ts";
+import { resolve } from "node:path";
+import type { Store, RunResult, RunStatusDetail } from "./store.ts";
+import type { RunAgent, PrecheckRequest } from "./agents.ts";
+import { runPrecheck } from "./agents.ts";
 import type { RunResult as AgentResult } from "./runner.ts";
+import { expandHome } from "./runner.ts";
 import type { LiveRuns } from "./live.ts";
 import { nextRuns } from "./schedule.ts";
 
@@ -20,6 +23,19 @@ export function classify(result: Pick<AgentResult, "exitCode" | "finalText">): R
   return finalText.endsWith(NO_TASK_MARKER) ? "idle" : "done";
 }
 
+/** A rough reason a failed run failed, shown in the run history so you can triage at a glance. */
+export function classifyFailure(run: Pick<AgentResult, "output" | "timedOut">): RunStatusDetail {
+  if (run.timedOut) return "timeout";
+  const out = (run.output ?? "").toLowerCase();
+  // Sign-in / token races (e.g. two agents sharing one login while one refreshes the token).
+  if (/(sign.?in|signin|token|credential|authenticat|authoriz)/.test(out)) return "auth";
+  // A missing or rate-limited model.
+  if (/(model[s]?[^.\n]*(not found|unavailable|does not exist|not.*support)|no model|unknown model|rate.?limit|too many requests|quota|\b429\b)/.test(out)) {
+    return "model";
+  }
+  return "agent";
+}
+
 export type Status =
   | { state: "stopped" }
   | { state: "working" }
@@ -30,6 +46,8 @@ type Options = {
   store: Store;
   live: LiveRuns;
   runAgent: RunAgent;
+  /** Injectable so tests can skip the real (sandbox-spawning) precheck. */
+  precheck?: (request: PrecheckRequest) => Promise<boolean>;
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   /** The clock, in ms. Tests pass a fake one. */
   now?: () => number;
@@ -38,7 +56,34 @@ type Options = {
 // Timers can't wait longer than ~24.8 days, and long waits drift. Timed elves sleep a day at most at a time.
 const MAX_SLEEP_MS = 24 * 60 * 60_000;
 
+// A failed run backs off: retry soon after the first failure, then double, capped so a persistent
+// problem doesn't hammer the API forever and never naps longer than the elf's own wait time.
+const FAILURE_BACKOFF_BASE_MS = 30_000;
+const FAILURE_BACKOFF_MAX_MS = 30 * 60_000;
+
 type LoopState = { phase: "working"; abort: AbortController } | { phase: "sleeping"; until: Date; wake: AbortController };
+
+/**
+ * Serializes runs that share a working folder, so two agents don't work the same checkout at the
+ * same time and get in each other's way (the previous behaviour only *warned* about neighbours).
+ */
+class FolderLocks {
+  private tails = new Map<string, Promise<void>>();
+
+  async with<T>(directory: string, fn: () => Promise<T>): Promise<T> {
+    const key = resolve(expandHome(directory));
+    const tail = this.tails.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    this.tails.set(key, tail.then(() => gate));
+    await tail;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+}
 
 /**
  * Runs one loop per enabled factory.
@@ -47,17 +92,23 @@ type LoopState = { phase: "working"; abort: AbortController } | { phase: "sleepi
  */
 export class Supervisor {
   private loops = new Map<number, LoopState>();
+  private folders = new FolderLocks();
+  /** Consecutive failed runs per factory, for the failure backoff. Reset on any success. */
+  private failureCount = new Map<number, number>();
   /** Elves woken early. The flag is used up by the run it starts. */
   private kicks = new Set<number>();
   private options: Options;
+  private precheck: (request: PrecheckRequest) => Promise<boolean>;
 
   constructor(options: Options) {
     this.options = options;
+    this.precheck = options.precheck ?? runPrecheck;
   }
 
   /** On server start: clean up runs from the last process and restart enabled factories. */
   resume(): void {
     this.options.store.markUnfinishedRunsInterrupted();
+    this.options.store.pruneRuns();
     for (const factory of this.options.store.listFactories()) {
       if (factory.enabled) this.start(factory.id);
     }
@@ -124,11 +175,20 @@ export class Supervisor {
       }
 
       const status = await this.work(factoryId);
-      if (status !== "done" && this.isEnabled(factoryId)) {
-        const idleDelayMs = factory.idleMinutes * 60_000;
+      if (status === "done") {
+        this.failureCount.delete(factoryId);
+        continue; // Straight back to the backlog.
+      }
+      if (this.isEnabled(factoryId)) {
+        // A failed run backs off and tries again soon. Nothing to do naps for the full idle delay,
+        // so an empty backlog doesn't burn a run every nap.
+        const delayMs =
+          status === "failed" ? this.failureDelay(factoryId) : factory.idleMinutes * 60_000;
+        if (status === "failed") this.failureCount.set(factoryId, (this.failureCount.get(factoryId) ?? 0) + 1);
+        else this.failureCount.delete(factoryId);
         const wake = new AbortController();
-        this.loops.set(factoryId, { phase: "sleeping", until: new Date(this.now() + idleDelayMs), wake });
-        await sleep(idleDelayMs, wake.signal);
+        this.loops.set(factoryId, { phase: "sleeping", until: new Date(this.now() + delayMs), wake });
+        await sleep(delayMs, wake.signal);
       }
     }
 
@@ -139,7 +199,29 @@ export class Supervisor {
     this.kicks.delete(factoryId);
     const abort = new AbortController();
     this.loops.set(factoryId, { phase: "working", abort });
-    return this.runOnce(factoryId, abort.signal);
+    const directory = this.options.store.getFactory(factoryId)!.directory;
+    return this.folders.with(directory, async () => {
+      // Force-stopped while waiting for another elf to free this folder: don't start a run at all.
+      if (abort.signal.aborted) return "interrupted";
+      const factory = this.options.store.getFactory(factoryId)!;
+      if (factory.kind === "loop" && factory.precheck && this.isEnabled(factoryId)) {
+        if (!(await this.precheck({ command: factory.precheck, directory, agent: factory.agent, allowedHosts: factory.allowedHosts, signal: abort.signal }))) {
+          // The precheck found nothing to do: nap without spending the expensive agent call.
+          return "idle";
+        }
+      }
+      return this.runOnce(factoryId, abort.signal);
+    });
+  }
+
+  private failureDelay(factoryId: number): number {
+    const factory = this.options.store.getFactory(factoryId)!;
+    const failures = (this.failureCount.get(factoryId) ?? 0) + 1;
+    return Math.min(
+      FAILURE_BACKOFF_BASE_MS * 2 ** (failures - 1),
+      FAILURE_BACKOFF_MAX_MS,
+      factory.idleMinutes * 60_000,
+    );
   }
 
   /** True when the time came; false when the elf was stopped or woken early (e.g. a new schedule). */
@@ -178,9 +260,22 @@ export class Supervisor {
         signal,
         onOutput: (text) => live.append(runId, text),
       });
-      result = { status: signal.aborted ? "interrupted" : classify(run), exitCode: run.exitCode, output: run.output };
+      const status = signal.aborted ? "interrupted" : classify(run);
+      result = {
+        status,
+        exitCode: run.exitCode,
+        output: run.output,
+        finalText: run.finalText,
+        statusDetail: status === "failed" ? classifyFailure(run) : null,
+      };
     } catch (error) {
-      result = { status: "failed", exitCode: null, output: (error as Error).message };
+      result = {
+        status: "failed",
+        exitCode: null,
+        output: (error as Error).message,
+        finalText: "",
+        statusDetail: "agent",
+      };
     }
 
     // Save first, so a watcher that reloads on "end" finds the finished run.

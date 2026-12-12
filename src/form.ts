@@ -27,6 +27,7 @@ export const NEW_FACTORY: FactoryInput = {
   idleMinutes: 30,
   maxRunMinutes: 60,
   allowedHosts: [],
+  precheck: "",
 };
 
 // Node timers can't wait longer than ~24.8 days; longer values fire right away. One week is plenty.
@@ -72,6 +73,7 @@ export async function readFactoryForm(request: Request): Promise<FactoryInput | 
     idleMinutes: kind === "timed" && !inRange(idleMinutes) ? NEW_FACTORY.idleMinutes : idleMinutes,
     maxRunMinutes: minutes("maxRunMinutes"),
     allowedHosts: allowedHosts ?? [],
+    precheck: kind === "loop" ? field("precheck") : "",
   };
   const valid =
     input.name &&
@@ -190,6 +192,13 @@ export function factoryForm(action: string, factory: FactoryInput, button: strin
         elf may also reach, one per line. A URL is cut down to its host; <code>*.example.com</code> allows every
         subdomain. GitHub needs <code>github.com</code> and <code>api.github.com</code>.</p>
       <label>Prompt <textarea name="prompt" rows="8" required>${factory.prompt}</textarea></label>
+      <label data-kind="loop">Precheck command
+        <textarea name="precheck" rows="2" spellcheck="false"
+          placeholder="e.g. gh issue list --repo owner/repo --label elves --state open | grep -q .">${factory.precheck}</textarea>
+      </label>
+      <p class="note" data-kind="loop">Optional, loop elves only. A cheap command that runs before the expensive agent,
+        inside the same sandbox. Exit 0 means "run the agent"; any other exit means "nothing to do", so the elf naps
+        without spending a model call. Handy when picking the next item off a backlog that's often empty.</p>
       <button>${button}</button>
     </form>
     ${followAgentChoice(models)}

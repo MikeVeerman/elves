@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { Store } from "../src/store.ts";
 import { LiveRuns } from "../src/live.ts";
-import { Supervisor, buildPrompt, classify, NO_TASK_MARKER } from "../src/supervisor.ts";
+import { Supervisor, buildPrompt, classify, classifyFailure, NO_TASK_MARKER } from "../src/supervisor.ts";
 import type { AgentRequest } from "../src/agents.ts";
 import type { RunResult as PiResult } from "../src/runner.ts";
 import { factoryInput } from "./helpers.ts";
@@ -47,6 +47,30 @@ describe("classify", () => {
 
   it("is 'failed' when pi was killed (no exit code)", () => {
     expect(classify({ exitCode: null, finalText: "" })).toBe("failed");
+  });
+});
+
+describe("classifyFailure", () => {
+  it("is 'auth' for a sign-in or token race", () => {
+    expect(
+      classifyFailure({
+        output: "Claude Code couldn't verify your sign-in with Anthropic yet (its sign-in token was still being refreshed",
+        timedOut: false,
+      }),
+    ).toBe("auth");
+  });
+
+  it("is 'timeout' when the run was killed for taking too long", () => {
+    expect(classifyFailure({ output: "[killed: the run took longer than the max run time]", timedOut: true })).toBe("timeout");
+  });
+
+  it("is 'model' for a missing or rate-limited model", () => {
+    expect(classifyFailure({ output: "Error: no model found matching claude-opus-5-5", timedOut: false })).toBe("model");
+    expect(classifyFailure({ output: "429 Too Many Requests", timedOut: false })).toBe("model");
+  });
+
+  it("is 'agent' for anything else", () => {
+    expect(classifyFailure({ output: "python crashed", timedOut: false })).toBe("agent");
   });
 });
 
@@ -192,6 +216,7 @@ describe("Supervisor", () => {
       sleep: () => new Promise(() => {}),
     });
     supervisor.start(factoryId);
+    await vi.waitFor(() => expect(store.listRuns(factoryId).length).toBeGreaterThan(0));
     const runId = store.listRuns(factoryId)[0].id;
     const seen: string[] = [];
     let ended = false;
@@ -458,6 +483,7 @@ describe("Supervisor", () => {
         sleep: () => new Promise(() => {}),
       });
       supervisor.start(factoryId);
+      await vi.waitFor(() => expect(signal).toBeDefined());
       supervisor.stop(factoryId);
       expect(supervisor.status(factoryId)).toEqual({ state: "stopping" });
 
@@ -492,6 +518,159 @@ describe("Supervisor", () => {
       expect(piCalls[0].directory).toBe("/work");
       expect(store.getRun(leftover)?.status).toBe("interrupted");
       expect(supervisor.status(disabledId)).toEqual({ state: "stopped" });
+    });
+  });
+
+  describe("failure backoff", () => {
+    it("backs off a failed run instead of napping for the full idle delay", async () => {
+      piResults.push({ exitCode: 1, output: "boom", finalText: "" });
+      supervisor.start(factoryId);
+      await vi.waitFor(() => expect(sleeps).toHaveLength(1));
+      expect(sleeps[0].ms).toBe(30_000);
+    });
+
+    it("doubles the backoff on a second consecutive failure", async () => {
+      piResults.push({ exitCode: 1, output: "boom", finalText: "" }, { exitCode: 1, output: "boom", finalText: "" });
+      supervisor.start(factoryId);
+      await vi.waitFor(() => expect(sleeps).toHaveLength(1));
+      expect(sleeps[0].ms).toBe(30_000);
+      sleeps[0].done();
+      await vi.waitFor(() => expect(sleeps).toHaveLength(2));
+      expect(sleeps[1].ms).toBe(60_000);
+    });
+
+    it("naps for the full idle delay again once a run is successful", async () => {
+      piResults.push({ exitCode: 1, output: "boom", finalText: "" }, idle, did("ok"));
+      supervisor.start(factoryId);
+      await vi.waitFor(() => expect(sleeps).toHaveLength(1));
+      expect(sleeps[0].ms).toBe(30_000);
+      sleeps[0].done(); // retry -> the 'idle' result
+      await vi.waitFor(() => expect(sleeps).toHaveLength(2));
+      expect(sleeps[1].ms).toBe(IDLE_MS);
+    });
+  });
+
+  describe("folder lock", () => {
+    function gatedSupervisor() {
+      const gates: Array<{ resolve: (r: PiResult) => void; promise: Promise<PiResult> }> = [];
+      const sup = new Supervisor({
+        store,
+        live,
+        runAgent: () => {
+          const d = deferred<PiResult>();
+          gates.push(d);
+          return d.promise;
+        },
+        sleep: () => new Promise(() => {}),
+      });
+      return { gates, sup };
+    }
+
+    it("serializes two factories that share a folder", async () => {
+      const { gates, sup } = gatedSupervisor();
+      const b = store.createFactory(factoryInput({ name: "b", prompt: "p", directory: "/work" }));
+      sup.start(factoryId);
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+
+      sup.start(b);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(gates).toHaveLength(1); // b waits while a holds the folder
+
+      gates[0].resolve(idle); // a is done and naps, releasing the folder
+      await vi.waitFor(() => expect(gates).toHaveLength(2)); // b runs now
+    });
+
+    it("does not block factories in different folders", async () => {
+      const { gates, sup } = gatedSupervisor();
+      const b = store.createFactory(factoryInput({ name: "b", prompt: "p", directory: "/elsewhere" }));
+      sup.start(factoryId);
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+
+      sup.start(b);
+      await vi.waitFor(() => expect(gates).toHaveLength(2));
+    });
+  });
+
+  describe("precheck", () => {
+    function recordedSleep() {
+      const sleeps: Array<{ ms: number; signal: AbortSignal; done: () => void }> = [];
+      const sleep = (ms: number, signal: AbortSignal) => {
+        const { promise, resolve } = deferred();
+        sleeps.push({ ms, signal, done: resolve });
+        signal.addEventListener("abort", () => resolve());
+        return promise;
+      };
+      return { sleeps, sleep };
+    }
+
+    it("naps without calling the agent when the precheck finds no work", async () => {
+      const { sleeps, sleep } = recordedSleep();
+      let precheckCalls = 0;
+      let agentCalls = 0;
+      store.updateFactory(factoryId, { ...store.getFactory(factoryId)!, precheck: "gh issue list" });
+      const sup = new Supervisor({
+        store,
+        live,
+        precheck: async () => {
+          precheckCalls++;
+          return false;
+        },
+        runAgent: async () => {
+          agentCalls++;
+          return idle;
+        },
+        sleep,
+      });
+
+      sup.start(factoryId);
+      await vi.waitFor(() => expect(sleeps).toHaveLength(1));
+      expect(precheckCalls).toBe(1);
+      expect(agentCalls).toBe(0);
+      expect(sleeps[0].ms).toBe(IDLE_MS);
+      expect(store.countRuns(factoryId)).toBe(0); // nothing recorded
+    });
+
+    it("runs the agent when the precheck finds work, and naps once it's idle", async () => {
+      const { sleep } = recordedSleep();
+      let calls = 0;
+      let agentCalls = 0;
+      store.updateFactory(factoryId, { ...store.getFactory(factoryId)!, precheck: "gh issue list" });
+      const sup = new Supervisor({
+        store,
+        live,
+        precheck: async () => true,
+        runAgent: async () => {
+          agentCalls++;
+          return calls++ === 0 ? did("work") : idle;
+        },
+        sleep,
+      });
+
+      sup.start(factoryId);
+      await vi.waitFor(() => expect(agentCalls).toBe(2));
+      expect(store.listRuns(factoryId).find((r) => r.status === "done")).toBeTruthy();
+    });
+  });
+
+  describe("run records", () => {
+    it("stores a failure reason on a failed run", async () => {
+      piResults.push({
+        exitCode: 1,
+        output: "Claude Code couldn't verify your sign-in with Anthropic yet (its sign-in token was still being refreshed",
+        finalText: "",
+      });
+      supervisor.start(factoryId);
+      await vi.waitFor(() => expect(sleeps).toHaveLength(1));
+      const run = store.listRuns(factoryId)[0];
+      expect(run.status).toBe("failed");
+      expect(run.statusDetail).toBe("auth");
+    });
+
+    it("stores the agent's final message", async () => {
+      piResults.push(did("Implemented #12"));
+      supervisor.start(factoryId);
+      await vi.waitFor(() => expect(store.listRuns(factoryId).some((r) => r.status === "done")).toBe(true));
+      expect(store.listRuns(factoryId).find((r) => r.status === "done")?.finalText).toBe("Implemented #12");
     });
   });
 });
