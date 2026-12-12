@@ -226,9 +226,10 @@ export function createApp({ store, supervisor, live, models, auth }: Deps) {
           <p><a href="/factories/${run.factoryId}">&larr; Back to elf</a></p>
           <h1>Run ${run.id}</h1>
           <p>
-            Status: <strong>${run.status}</strong> &middot; exit code: ${run.exitCode ?? "–"} &middot;
+            Status: <strong>${run.status}</strong>${run.statusDetail ? ` &middot; reason: ${run.statusDetail}` : ""} &middot; exit code: ${run.exitCode ?? "–"} &middot;
             started ${run.startedAt} &middot; finished ${run.finishedAt ?? "–"}
           </p>
+          ${run.finalText ? runFinalText(run.finalText) : ""}
           <pre id="output">${run.output}</pre>
           ${run.status === "running" ? followLive(run.id) : ""}
         `,
@@ -256,6 +257,10 @@ export function createApp({ store, supervisor, live, models, auth }: Deps) {
   );
 
   return app;
+}
+
+function runFinalText(finalText: string): Html {
+  return html`<p class="note">Final message: <code>&ldquo;${finalText}&rdquo;</code></p>`;
 }
 
 function sameFolder(a: string, b: string): boolean {
@@ -347,7 +352,7 @@ function runsTable(runs: Run[]): Html {
       ${runs.map(
         (r) => html`<tr>
           <td><a href="/runs/${r.id}">#${r.id}</a></td>
-          <td>${r.status}</td>
+          <td>${r.status}${r.statusDetail ? ` · ${r.statusDetail}` : ""}</td>
           <td>${r.startedAt}</td>
           <td>${r.finishedAt ?? "–"}</td>
         </tr>`,

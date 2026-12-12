@@ -78,6 +78,7 @@ exit \${FAKE_EXIT:-0}
       const result = await run({ timeoutMs: 200 });
 
       expect(result.exitCode).toBeNull();
+      expect(result.timedOut).toBe(true);
       expect(result.output).toContain("[killed: the run took longer than the max run time]");
       expect(result.output).not.toContain("All done.");
     } finally {

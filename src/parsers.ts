@@ -39,6 +39,16 @@ export abstract class EventLog {
   protected abstract render(event: Event): string;
 }
 
+/**
+ * For output that isn't structured agent JSON, like a precheck command. Raw lines pass through
+ * unchanged (the JSON lines get caught by EventLog.renderLine and shown as they are).
+ */
+export class PlainLog extends EventLog {
+  protected render(_event: Event): string {
+    return "";
+  }
+}
+
 export class PiLog extends EventLog {
   protected render(event: Event): string {
     switch (event.type) {

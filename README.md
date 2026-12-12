@@ -82,7 +82,8 @@ server's time zone.
 | Agent | `pi`, `claude`, `codex` or `opencode` |
 | Model | One of the agent's models, or "agent default" |
 | Working directory | Where the agent runs. `~` works |
-| Wait when there's nothing to do | Loop elves only: minutes to nap before checking again (default 30). Also used after a failed run |
+| Wait when there's nothing to do | Loop elves only: minutes to nap before checking again (default 30), and the cap on a failed run's backoff |
+| Precheck command | Loop elves only, optional: a cheap shell command run before the agent, inside the same sandbox. Exit 0 means “run the agent”; any other exit means “nothing to do”, so the elf naps without spending a model call. Handy when the backlog is often empty |
 | Max run time | Minutes one run may take before it's stopped and marked failed (default 60) |
 | Allowed hosts | Extra hosts the agent may reach, one per line. URLs are cut down to their host, `*.example.com` allows every subdomain. For GitHub issues: `github.com` and `api.github.com` |
 | Prompt | Loop elves: where the backlog is and how to pick the next item. Timed elves: what to do each time |
@@ -160,6 +161,15 @@ Tailscale encrypts the traffic between your devices).
 - **The max run time** first asks the agent to stop; if it's still running 5 seconds later, it's killed.
 - **A run that ends without a final message** counts as failed, so the elf naps instead of retrying
   in a tight loop.
+- **A failed run backs off instead of napping for the full wait**: it retries soon (30 s at first,
+  doubling each time, capped at the elf's wait time), so a transient error like a shared-sign-in race
+  doesn't put the elf to bed for hours. A run with nothing to do still naps for the full wait.
+- **Runs record a rough failure reason** (`auth`, `timeout`, `model` or `agent`) and the agent's final
+  message, shown in the run history so you can see what's going wrong at a glance.
+- **Two elves that share a working folder take turns** instead of running at the same time and getting
+  in each other's way (the page still shows a warning as well).
+- **Run history is pruned** to the latest 1,000 runs per elf on startup, dropping idle runs first so
+  useful history survives while the database stays bounded.
 - **Wait and max run time** go up to one week.
 - **The elf page** shows the latest 50 runs, and warns when another elf works in the same folder.
 - **Stopping the server** (Ctrl-C) also stops any agent that is still running. A run that gets cut

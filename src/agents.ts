@@ -1,4 +1,4 @@
-import { PiLog, ClaudeLog, CodexLog, OpencodeLog, type EventLog } from "./parsers.ts";
+import { PiLog, ClaudeLog, CodexLog, OpencodeLog, PlainLog, type EventLog } from "./parsers.ts";
 import { homedir } from "node:os";
 import { runCommand, type RunResult } from "./runner.ts";
 import { sandboxCommand, sandboxSettings, writeSandboxSettings } from "./sandbox.ts";
@@ -70,3 +70,37 @@ export function createLog(agent: AgentName): EventLog {
       return new OpencodeLog();
   }
 }
+
+export type PrecheckRequest = {
+  /** The shell command to run. Run inside the sandbox, so it's no more trusted than the agent. */
+  command: string;
+  directory: string;
+  agent: AgentName;
+  allowedHosts: string[];
+  signal?: AbortSignal;
+};
+
+/** A precheck is only worthwhile if it's cheap; anything slower isn't a cheap check. */
+const PRECHECK_TIMEOUT_MS = 60_000;
+
+/**
+ * A cheap "is there backlog work?" check for a loop elf, run before the expensive agent call.
+ * Exit 0 means "run the agent"; any non-zero exit means "nothing to do, nap instead". Returns true
+ * when the agent should be run.
+ */
+export const runPrecheck: (request: PrecheckRequest) => Promise<boolean> = async ({ command, directory, agent, allowedHosts, signal }) => {
+  const settings = writeSandboxSettings(sandboxSettings({ agent, home: homedir(), extraHosts: allowedHosts }));
+  try {
+    const result = await runCommand({
+      ...sandboxCommand({ bin: "sh", args: ["-c", command] }, settings.path),
+      directory,
+      log: new PlainLog(),
+      timeoutMs: PRECHECK_TIMEOUT_MS,
+      killGraceMs: 3000,
+      signal,
+    });
+    return result.exitCode === 0;
+  } finally {
+    settings.cleanup();
+  }
+};
