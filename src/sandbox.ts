@@ -1,12 +1,30 @@
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import type { AgentName } from "./agents.ts";
 
 /** The settings file that `srt` reads. Network is off except for `allowedDomains`. */
 export type SandboxSettings = {
-  network: { allowedDomains: string[]; deniedDomains: string[] };
+  network: {
+    allowedDomains: string[];
+    deniedDomains: string[];
+    /**
+     * macOS: allow binding and accepting on any local port, and connecting to
+     * localhost on any port. Off by default. An enabling elf can run and reach
+     * its own local services (a per-elf dockerized Postgres published on a
+     * host port, for instance); the downside is that everything else listening
+     * on localhost becomes reachable too. Ignored on Linux — srt gives each
+     * sandbox its own network namespace there.
+     */
+    allowLocalBinding?: boolean;
+    /**
+     * macOS: absolute paths of unix sockets the sandboxed agent may connect
+     * to, e.g. a Docker daemon's socket. Ignored on Linux, where seccomp
+     * cannot filter by path.
+     */
+    allowUnixSockets?: string[];
+  };
   filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
   /**
    * macOS only: lets the sandbox reach the system's trust service (`com.apple.trustd.agent`).
@@ -67,14 +85,28 @@ export function sandboxSettings({
   agent,
   home,
   extraHosts = [],
+  localBinding = false,
+  unixSockets = [],
 }: {
   agent: AgentName;
   home: string;
   extraHosts?: string[];
+  /** Allow the agent direct localhost connections and local binds (srt's network.allowLocalBinding). */
+  localBinding?: boolean;
+  /** Unix-socket paths the agent may reach (srt's network.allowUnixSockets). */
+  unixSockets?: string[];
 }): SandboxSettings {
   const { hosts, configPaths } = AGENT_SANDBOX[agent];
+  const network: SandboxSettings["network"] = {
+    allowedDomains: [...new Set([...hosts(home), ...extraHosts])],
+    deniedDomains: [],
+  };
+  // Both stay absent when off: the settings file stays minimal, and the run's
+  // sandbox profile is identical to before the option existed.
+  if (localBinding) network.allowLocalBinding = true;
+  if (unixSockets.length > 0) network.allowUnixSockets = [...new Set(unixSockets)];
   return {
-    network: { allowedDomains: [...new Set([...hosts(home), ...extraHosts])], deniedDomains: [] },
+    network,
     filesystem: {
       denyRead: [],
       // The elf's folder, the temp folder (agents write scratch files there), and the agent's own config.
@@ -135,4 +167,20 @@ function toHost(entry: string): string | undefined {
     host = host.replace(/[/?#].*$/, "");
   }
   return HOST.test(host) ? host : undefined;
+}
+
+/**
+ * Unix-socket paths typed by a person: one per line (commas and spaces work too).
+ * Each entry must be an absolute path; a leading `~/` is expanded to the home
+ * directory. Returns undefined when an entry isn't a path, so a mistyped entry
+ * fails the form instead of silently allowing nothing extra.
+ */
+export function parseUnixSocketPaths(text: string): string[] | undefined {
+  const sockets = new Set<string>();
+  for (const entry of text.split(/[\s,]+/).filter(Boolean)) {
+    const path = entry.startsWith("~/") ? join(homedir(), entry.slice(2)) : entry;
+    if (!path.startsWith("/")) return undefined;
+    sockets.add(path);
+  }
+  return [...sockets];
 }

@@ -205,7 +205,7 @@ export class Supervisor {
       if (abort.signal.aborted) return "interrupted";
       const factory = this.options.store.getFactory(factoryId)!;
       if (factory.kind === "loop" && factory.precheck && this.isEnabled(factoryId)) {
-        if (!(await this.precheck({ command: factory.precheck, directory, agent: factory.agent, allowedHosts: factory.allowedHosts, signal: abort.signal }))) {
+        if (!(await this.precheck({ command: factory.precheck, directory, agent: factory.agent, allowedHosts: factory.allowedHosts, localBinding: factory.localBinding, unixSockets: factory.unixSockets, signal: abort.signal }))) {
           // The precheck found nothing to do: nap without spending the expensive agent call.
           return "idle";
         }
@@ -257,6 +257,8 @@ export class Supervisor {
         directory: factory.directory,
         timeoutMs: factory.maxRunMinutes * 60_000,
         allowedHosts: factory.allowedHosts,
+        localBinding: factory.localBinding,
+        unixSockets: factory.unixSockets,
         signal,
         onOutput: (text) => live.append(runId, text),
       });

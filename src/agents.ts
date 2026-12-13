@@ -14,15 +14,19 @@ export type AgentRequest = {
   timeoutMs: number;
   /** Extra hosts the agent may reach, on top of the ones its own API needs. */
   allowedHosts?: string[];
+  /** Allow direct localhost connections and local binds, so the elf can run and reach its own local services. */
+  localBinding?: boolean;
+  /** Absolute paths of local unix sockets the agent may use, e.g. a Docker daemon's socket. */
+  unixSockets?: string[];
   signal?: AbortSignal;
   onOutput?: (text: string) => void;
 };
 export type RunAgent = (request: AgentRequest) => Promise<RunResult>;
 
 /** Every agent runs inside the srt sandbox. */
-export const runAgent: RunAgent = async ({ agent, model, prompt, allowedHosts = [], ...rest }) => {
+export const runAgent: RunAgent = async ({ agent, model, prompt, allowedHosts = [], localBinding, unixSockets, ...rest }) => {
   const command = agentCommand(agent, prompt, model);
-  const settings = writeSandboxSettings(sandboxSettings({ agent, home: homedir(), extraHosts: allowedHosts }));
+  const settings = writeSandboxSettings(sandboxSettings({ agent, home: homedir(), extraHosts: allowedHosts, localBinding, unixSockets }));
   try {
     return await runCommand({ ...sandboxCommand(command, settings.path), log: createLog(agent), ...rest });
   } finally {
@@ -77,6 +81,10 @@ export type PrecheckRequest = {
   directory: string;
   agent: AgentName;
   allowedHosts: string[];
+  /** Allow direct localhost connections and local binds, so the precheck can reach local services too. */
+  localBinding?: boolean;
+  /** Absolute paths of local unix sockets the precheck may use, e.g. a Docker daemon's socket. */
+  unixSockets?: string[];
   signal?: AbortSignal;
 };
 
@@ -88,8 +96,8 @@ const PRECHECK_TIMEOUT_MS = 60_000;
  * Exit 0 means "run the agent"; any non-zero exit means "nothing to do, nap instead". Returns true
  * when the agent should be run.
  */
-export const runPrecheck: (request: PrecheckRequest) => Promise<boolean> = async ({ command, directory, agent, allowedHosts, signal }) => {
-  const settings = writeSandboxSettings(sandboxSettings({ agent, home: homedir(), extraHosts: allowedHosts }));
+export const runPrecheck: (request: PrecheckRequest) => Promise<boolean> = async ({ command, directory, agent, allowedHosts, localBinding, unixSockets, signal }) => {
+  const settings = writeSandboxSettings(sandboxSettings({ agent, home: homedir(), extraHosts: allowedHosts, localBinding, unixSockets }));
   try {
     const result = await runCommand({
       ...sandboxCommand({ bin: "sh", args: ["-c", command] }, settings.path),

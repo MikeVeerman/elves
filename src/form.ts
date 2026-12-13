@@ -3,7 +3,7 @@ import type { FactoryInput, ElfKind } from "./store.ts";
 import type { ModelLists } from "./models.ts";
 import { AGENTS, type AgentName } from "./agents.ts";
 import type { Html } from "./layout.ts";
-import { parseAllowedHosts } from "./sandbox.ts";
+import { parseAllowedHosts, parseUnixSocketPaths } from "./sandbox.ts";
 import { followAgentChoice, followScheduleChoices } from "./form-scripts.ts";
 import {
   DEFAULT_SCHEDULE_FORM,
@@ -27,6 +27,8 @@ export const NEW_FACTORY: FactoryInput = {
   idleMinutes: 30,
   maxRunMinutes: 60,
   allowedHosts: [],
+  localBinding: false,
+  unixSockets: [],
   precheck: "",
 };
 
@@ -35,7 +37,7 @@ const MAX_MINUTES = 7 * 24 * 60;
 
 export const INVALID_FORM =
   `Please fill in a name, prompt and directory, pick an agent, use whole minutes from 1 to ${MAX_MINUTES}, ` +
-  "give a timed elf a valid schedule, and list allowed hosts as hosts or URLs.";
+  "give a timed elf a valid schedule, list allowed hosts as hosts or URLs, and list unix sockets as absolute paths.";
 
 const REPEAT_LABELS: Record<Repeat, string> = {
   minutes: "Every few minutes",
@@ -60,6 +62,8 @@ export async function readFactoryForm(request: Request): Promise<FactoryInput | 
   const schedule = kind === "timed" ? toCron(readScheduleForm(field)) : "";
   const idleMinutes = minutes("idleMinutes");
   const allowedHosts = parseAllowedHosts(field("allowedHosts"));
+  const localBinding = field("localBinding") === "on";
+  const unixSockets = parseUnixSocketPaths(field("unixSockets"));
 
   const input = {
     name: field("name"),
@@ -73,6 +77,8 @@ export async function readFactoryForm(request: Request): Promise<FactoryInput | 
     idleMinutes: kind === "timed" && !inRange(idleMinutes) ? NEW_FACTORY.idleMinutes : idleMinutes,
     maxRunMinutes: minutes("maxRunMinutes"),
     allowedHosts: allowedHosts ?? [],
+    localBinding,
+    unixSockets: unixSockets ?? [],
     precheck: kind === "loop" ? field("precheck") : "",
   };
   const valid =
@@ -83,7 +89,8 @@ export async function readFactoryForm(request: Request): Promise<FactoryInput | 
     AGENTS.includes(input.agent) &&
     inRange(input.idleMinutes) &&
     inRange(input.maxRunMinutes) &&
-    allowedHosts !== undefined;
+    allowedHosts !== undefined &&
+    unixSockets !== undefined;
   return valid ? input : undefined;
 }
 
@@ -191,6 +198,18 @@ export function factoryForm(action: string, factory: FactoryInput, button: strin
       <p class="note">The sandbox blocks the internet, apart from the agent's own API. List the hosts or URLs this
         elf may also reach, one per line. A URL is cut down to its host; <code>*.example.com</code> allows every
         subdomain. GitHub needs <code>github.com</code> and <code>api.github.com</code>.</p>
+      <label class="choice"><input type="checkbox" name="localBinding" ${factory.localBinding ? "checked" : ""}>
+        Allow connecting to this machine (<code>localhost</code>)</label>
+      <p class="note">Off by default. Switch on for an elf that must run and reach its own local services — a
+        dockerized database on a published port, for instance. With this on, the sandbox lets the agent bind ports
+        and connect to any port on <code>localhost</code>; the outside internet is still limited to the allowed hosts.</p>
+      <label>Unix sockets
+        <textarea name="unixSockets" rows="2" spellcheck="false"
+          placeholder="~/.orbstack/run/docker.sock">${factory.unixSockets.join("\n")}</textarea>
+      </label>
+      <p class="note">Absolute paths of local unix sockets the agent may use, one per line — a Docker daemon's
+        socket, so the elf can start containers. macOS only; srt ignores socket paths on Linux. A leading
+        <code>~/</code> is expanded to your home directory.</p>
       <label>Prompt <textarea name="prompt" rows="8" required>${factory.prompt}</textarea></label>
       <label data-kind="loop">Precheck command
         <textarea name="precheck" rows="2" spellcheck="false"
