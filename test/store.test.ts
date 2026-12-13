@@ -44,6 +44,17 @@ describe("Store", () => {
       expect(store.listFactories().map((f) => f.name)).toEqual(["a", "b"]);
     });
 
+    it("remembers local binding and unix sockets", () => {
+      const id = store.createFactory(
+        factoryInput({ localBinding: true, unixSockets: ["/Users/u/.orbstack/run/docker.sock"] }),
+      );
+
+      expect(store.getFactory(id)).toMatchObject({
+        localBinding: true,
+        unixSockets: ["/Users/u/.orbstack/run/docker.sock"],
+      });
+    });
+
     it("updates the settings", () => {
       const id = store.createFactory(factoryInput());
       const changed = factoryInput({ name: "b", agent: "codex", model: "gpt-6.2-sol", idleMinutes: 5, maxRunMinutes: 90, allowedHosts: ["api.github.com"] });

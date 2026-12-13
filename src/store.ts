@@ -22,6 +22,10 @@ export type Factory = {
   maxRunMinutes: number;
   /** Extra hosts the sandboxed agent may reach, on top of the ones it needs for its own API. */
   allowedHosts: string[];
+  /** Whether the sandbox may bind local ports and connect to localhost, so the elf can run and reach its own local services (a dockerized Postgres, say). */
+  localBinding: boolean;
+  /** Absolute paths of local unix sockets the sandbox may reach, e.g. a Docker daemon's socket. */
+  unixSockets: string[];
   /** Optional cheap command a loop elf runs before spawning the agent, to skip the expensive call when there's no backlog. Empty means: always run the agent. */
   precheck: string;
   enabled: boolean;
@@ -93,6 +97,8 @@ const ADDED_FACTORY_COLUMNS = {
   kind: "TEXT NOT NULL DEFAULT 'loop'",
   schedule: "TEXT NOT NULL DEFAULT ''",
   allowed_hosts: "TEXT NOT NULL DEFAULT ''",
+  local_binding: "INTEGER NOT NULL DEFAULT 0",
+  unix_sockets: "TEXT NOT NULL DEFAULT ''",
   precheck: "TEXT NOT NULL DEFAULT ''",
 };
 
@@ -129,8 +135,8 @@ export class Store {
   createFactory(input: FactoryInput): number {
     const result = this.db
       .prepare(
-        `INSERT INTO factories (name, prompt, directory, agent, model, idle_minutes, max_run_minutes, kind, schedule, allowed_hosts, precheck)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO factories (name, prompt, directory, agent, model, idle_minutes, max_run_minutes, kind, schedule, allowed_hosts, local_binding, unix_sockets, precheck)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(...factoryValues(input));
     return Number(result.lastInsertRowid);
@@ -149,7 +155,7 @@ export class Store {
     this.db
       .prepare(
         `UPDATE factories SET name = ?, prompt = ?, directory = ?, agent = ?, model = ?,
-         idle_minutes = ?, max_run_minutes = ?, kind = ?, schedule = ?, allowed_hosts = ?, precheck = ? WHERE id = ?`,
+         idle_minutes = ?, max_run_minutes = ?, kind = ?, schedule = ?, allowed_hosts = ?, local_binding = ?, unix_sockets = ?, precheck = ? WHERE id = ?`,
       )
       .run(...factoryValues(input), id);
   }
@@ -241,6 +247,8 @@ function factoryValues(input: FactoryInput) {
     input.kind,
     input.schedule,
     input.allowedHosts.join("\n"),
+    input.localBinding ? 1 : 0,
+    input.unixSockets.join("\n"),
     input.precheck,
   ];
 }
@@ -258,6 +266,8 @@ function toFactory(row: Record<string, unknown>): Factory {
     idleMinutes: row.idle_minutes as number,
     maxRunMinutes: row.max_run_minutes as number,
     allowedHosts: (row.allowed_hosts as string).split("\n").filter(Boolean),
+    localBinding: row.local_binding === 1,
+    unixSockets: (row.unix_sockets as string).split("\n").filter(Boolean),
     precheck: row.precheck as string,
     enabled: row.enabled === 1,
   };

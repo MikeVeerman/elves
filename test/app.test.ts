@@ -5,6 +5,7 @@ import { createApp } from "../src/app.ts";
 import { LiveRuns } from "../src/live.ts";
 import type { ModelLists } from "../src/models.ts";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { factoryInput } from "./helpers.ts";
 
 const AUTH = { username: "mike", password: "s3cret-elves", secret: "test-secret" };
@@ -137,7 +138,7 @@ describe("web app", () => {
       const html = await (await req("/factories/new")).text();
 
       expect(html).toContain('action="/factories"');
-      for (const field of ["name", "agent", "model", "directory", "idleMinutes", "maxRunMinutes", "allowedHosts", "prompt"]) {
+      for (const field of ["name", "agent", "model", "directory", "idleMinutes", "maxRunMinutes", "allowedHosts", "localBinding", "unixSockets", "prompt"]) {
         expect(html).toContain(`name="${field}"`);
       }
     });
@@ -207,6 +208,24 @@ describe("web app", () => {
       expect(store.listFactories()[0].allowedHosts).toEqual(["github.com", "api.github.com"]);
     });
 
+    it("saves local binding and unix sockets from the form", async () => {
+      await req(
+        "/factories",
+        form({ ...validForm, localBinding: "on", unixSockets: "~/.orbstack/run/docker.sock\n/var/run/docker.sock" }),
+      );
+
+      const factory = store.listFactories()[0];
+      expect(factory.localBinding).toBe(true);
+      expect(factory.unixSockets).toEqual([join(homedir(), ".orbstack/run/docker.sock"), "/var/run/docker.sock"]);
+    });
+
+    it("leaves local binding off and unix sockets empty when the form doesn't set them", async () => {
+      await req("/factories", form(validForm));
+
+      expect(store.listFactories()[0].localBinding).toBe(false);
+      expect(store.listFactories()[0].unixSockets).toEqual([]);
+    });
+
     it("accepts the agent default model", async () => {
       await req("/factories", form({ ...validForm, model: "" }));
 
@@ -224,6 +243,7 @@ describe("web app", () => {
       ["a wait time over a week", { idleMinutes: "10081" }],
       ["a max run time over a week", { maxRunMinutes: "10081" }],
       ["an allowed host that isn't a host", { allowedHosts: "github.com\nnot a host!" }],
+      ["a unix socket that isn't a path", { unixSockets: "not-a-path" }],
     ])("rejects %s", async (_, change) => {
       const res = await req("/factories", form({ ...validForm, ...change }));
 

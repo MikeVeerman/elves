@@ -86,6 +86,8 @@ server's time zone.
 | Precheck command | Loop elves only, optional: a cheap shell command run before the agent, inside the same sandbox. Exit 0 means “run the agent”; any other exit means “nothing to do”, so the elf naps without spending a model call. Handy when the backlog is often empty |
 | Max run time | Minutes one run may take before it's stopped and marked failed (default 60) |
 | Allowed hosts | Extra hosts the agent may reach, one per line. URLs are cut down to their host, `*.example.com` allows every subdomain. For GitHub issues: `github.com` and `api.github.com` |
+| Local ports | Off by default. When on, the sandbox may bind ports and connect to any service on `localhost`, so an elf can run and reach its own local stack — e.g. a Postgres it started in a container for itself. The outside internet stays limited to the allowed hosts |
+| Unix sockets | Absolute paths of local unix sockets the agent may use, one per line (macOS only) — e.g. a Docker daemon's socket, so the elf can start containers |
 | Prompt | Loop elves: where the backlog is and how to pick the next item. Timed elves: what to do each time |
 
 ## Getting started

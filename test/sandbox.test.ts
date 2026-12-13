@@ -1,9 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, existsSync, readFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { existsSync, readFileSync } from "node:fs";
-import { configHosts, parseAllowedHosts, sandboxSettings, sandboxCommand, writeSandboxSettings } from "../src/sandbox.ts";
+import { configHosts, parseAllowedHosts, parseUnixSocketPaths, sandboxSettings, sandboxCommand, writeSandboxSettings } from "../src/sandbox.ts";
 
 describe("configHosts", () => {
   let dir: string;
@@ -101,6 +100,32 @@ describe("sandboxSettings", () => {
     expect(settings.filesystem.denyWrite).toEqual([]);
   });
 
+  it("stays closed on localhost unless the elf asks for local binding", () => {
+    const settings = sandboxSettings({ agent: "pi", home });
+
+    expect(settings.network.allowLocalBinding).toBeUndefined();
+    expect(settings.network.allowUnixSockets).toBeUndefined();
+  });
+
+  it("opens localhost for an elf with local binding, keeping external egress filtered", () => {
+    const settings = sandboxSettings({ agent: "pi", home, localBinding: true });
+
+    expect(settings.network.allowLocalBinding).toBe(true);
+    expect(settings.network.allowUnixSockets).toBeUndefined();
+    expect(settings.network.allowedDomains).toEqual([]);
+  });
+
+  it("allows only the listed unix sockets, deduplicated", () => {
+    const settings = sandboxSettings({
+      agent: "claude",
+      home,
+      unixSockets: ["/Users/u/.orbstack/run/docker.sock", "/Users/u/.orbstack/run/docker.sock"],
+    });
+
+    expect(settings.network.allowUnixSockets).toEqual(["/Users/u/.orbstack/run/docker.sock"]);
+    expect(settings.network.allowLocalBinding).toBeUndefined();
+  });
+
   it("adds the elf's own allowed hosts to the agent's hosts, without repeats", () => {
     const settings = sandboxSettings({ agent: "claude", home, extraHosts: ["github.com", "api.anthropic.com"] });
 
@@ -166,5 +191,25 @@ describe("parseAllowedHosts", () => {
 
   it.each(["*", "github.*", "not a host!", "https://", "-bad.com", "a..b"])("refuses %j", (entry) => {
     expect(parseAllowedHosts(entry)).toBeUndefined();
+  });
+});
+
+describe("parseUnixSocketPaths", () => {
+  it("reads absolute paths one per line, or separated by commas and spaces, without repeats", () => {
+    expect(
+      parseUnixSocketPaths("/Users/u/.orbstack/run/docker.sock\n/var/run/docker.sock, /tmp/x  /Users/u/.orbstack/run/docker.sock\n\n"),
+    ).toEqual(["/Users/u/.orbstack/run/docker.sock", "/var/run/docker.sock", "/tmp/x"]);
+  });
+
+  it("expands a leading ~/ to the home directory", () => {
+    expect(parseUnixSocketPaths("~/.orbstack/run/docker.sock")).toEqual([join(homedir(), ".orbstack/run/docker.sock")]);
+  });
+
+  it("is empty for an empty field", () => {
+    expect(parseUnixSocketPaths("   ")).toEqual([]);
+  });
+
+  it.each(["docker.sock", "./docker.sock", "https://x", "~", "..."])("refuses %j", (entry) => {
+    expect(parseUnixSocketPaths(entry)).toBeUndefined();
   });
 });
